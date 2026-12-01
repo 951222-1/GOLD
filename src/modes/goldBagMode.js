@@ -72,9 +72,8 @@ export class GoldBagMode extends BaseMode {
     const list = [
       'fp_river_scene.png',
       'burlap_bag_open.png',
+      'burlap_bag_open_front.png',
       'burlap_bag_closed.png',
-      'fp_hand_left.png',
-      'fp_hand_right.png',
       'gold_dust.png', 'gold_coin.png', 'gold_nugget.png', 'ruby.png', 'amber.png',
       'rusty_bolt.png', 'soda_can.png', 'old_boot.png', 'rusty_key.png', 'old_magnet.png', 'fish_bone.png',
     ];
@@ -275,8 +274,8 @@ export class GoldBagMode extends BaseMode {
     this.shieldFlash *= 0.86;
     this.morphPop *= 0.82;
 
-    // 2. 定時生成掉落寶物／雜物 (畫面上最多同時 2 個未彈飛物品，維持清爽不眼花)
-    const activeFalling = this.fallingItems.filter((it) => !it.bounced).length;
+    // 2. 定時生成掉落寶物／雜物 (畫面上最多同時 2 個未進袋／未彈飛物品，維持清爽不眼花)
+    const activeFalling = this.fallingItems.filter((it) => !it.bounced && !it.enteringBag).length;
     if (now >= this.nextSpawnTime && activeFalling < 2) {
       this.spawnItem(width, height);
       this.nextSpawnTime = now + 1650 + Math.random() * 650;
@@ -287,14 +286,29 @@ export class GoldBagMode extends BaseMode {
     const bagW = bagH * (this.isBagOpen ? 0.95 : 0.79);
     const bagX = width * 0.5;
     const bagY = height * 0.75;
-    const mouthY = bagY - bagH * 0.34;
+    // 打開時袋口前緣約在袋頂下方 28% 處
+    const mouthY = bagY - bagH * 0.24;
 
-    // 3. 更新掉落與彈飛物理
+    // 3. 更新掉落、掉入袋中與彈飛物理
     for (let i = this.fallingItems.length - 1; i >= 0; i--) {
       const item = this.fallingItems[i];
       item.x += item.vx;
       item.y += item.vy;
       item.rotation += item.rotSpeed;
+
+      if (item.enteringBag) {
+        // 正在掉進麻布袋肚子裡！往袋心收攏、微縮小並沉入前袋身後方
+        item.vx = (bagX - item.x) * 0.14;
+        item.vy += 0.35;
+        item.enterScale = Math.max(0.65, (item.enterScale || 1) * 0.965);
+        if (item.y > bagY + bagH * 0.08) {
+          item.alpha -= 0.18;
+        }
+        if (item.y > bagY + bagH * 0.22 || item.alpha <= 0) {
+          this.fallingItems.splice(i, 1);
+        }
+        continue;
+      }
 
       if (item.bounced) {
         // 彈飛後受重力劃出拋物線飛出畫面
@@ -309,7 +323,11 @@ export class GoldBagMode extends BaseMode {
       // 抵達麻布袋袋口高度
       if (item.y >= mouthY) {
         if (this.isBagOpen) {
-          // 🟢 袋口打開 -> 掉入袋中！
+          // 🟢 袋口打開 -> 啟動「掉進袋子裡」前緣遮擋動畫！
+          item.enteringBag = true;
+          item.enterScale = 1.0;
+          item.vy = Math.max(item.vy, 5.2);
+
           if (!item.isJunk) {
             this.totalEarnings += item.value;
             this.caughtTreasures += 1;
@@ -324,11 +342,11 @@ export class GoldBagMode extends BaseMode {
             const comboTag = this.combo >= 3 ? ` 🔥x${this.combo}` : '';
             this.popups.push({
               x: bagX,
-              y: mouthY - 24,
+              y: mouthY - 36,
               text: `${item.icon} ${item.name} +$${item.value.toLocaleString()}${comboTag}`,
               color: item.color,
               alpha: 1.0,
-              imageName: item.imageName,
+              imageName: null,
             });
             this.promptText = `✨ 漂亮接住 ${item.name}！繼續保持！`;
           } else {
@@ -340,15 +358,14 @@ export class GoldBagMode extends BaseMode {
 
             this.popups.push({
               x: bagX,
-              y: mouthY - 24,
+              y: mouthY - 36,
               text: `${item.icon} 裝到 ${item.name} 了！下次關袋擋掉～`,
               color: '#f87171',
               alpha: 1.0,
-              imageName: item.imageName,
+              imageName: null,
             });
             this.promptText = `😅 哎呀！${item.name} 掉進袋子了，看到雜物記得雙手併攏關袋喔！`;
           }
-          this.fallingItems.splice(i, 1);
         } else {
           // 🛡️ 袋口關閉 -> 物理彈飛出去！
           item.bounced = true;
@@ -458,15 +475,9 @@ export class GoldBagMode extends BaseMode {
     ctx.fillRect(bagX - 55, 0, 110, mouthY);
     ctx.restore();
 
-    // 3. 繪製尚未彈飛的掉落物 (在麻布袋之前繪製，更有掉進袋中的層次感)
-    const itemSize = Math.max(82, Math.min(118, height * 0.18));
-    for (const item of this.fallingItems) {
-      if (item.bounced) continue;
-      this.drawFallingItem(ctx, item, itemSize);
-    }
-
-    // 4. 繪製下方中央麻布袋 (對齊袋底 + 連續寬窄變形 + 雙圖平滑開合漸變動畫)
+    // 3. 準備麻布袋變換參數 (三層夾心繪製：後壁 -> 掉入袋中的物品 -> 前緣袋身)
     const openImg = getAsset('burlap_bag_open.png');
+    const openFrontImg = getAsset('burlap_bag_open_front.png');
     const closedImg = getAsset('burlap_bag_closed.png');
     const shakeOffsetX = Math.sin(now * 0.05) * 14 * this.bagShake;
 
@@ -476,11 +487,14 @@ export class GoldBagMode extends BaseMode {
     const popElasticY = -this.morphPop * 0.10;
     const scaleX = (0.86 + openT * 0.20) + this.bagBounce * 0.12 + popElasticX;
     const scaleY = (1.08 - openT * 0.12) - this.bagBounce * 0.09 + popElasticY;
-
     const bagBottomY = bagY + bagH * 0.5;
 
+    const hasOpen = openImg && openImg.complete && openImg.naturalWidth > 0;
+    const hasOpenFront = openFrontImg && openFrontImg.complete && openFrontImg.naturalWidth > 0;
+    const hasClosed = closedImg && closedImg.complete && closedImg.naturalWidth > 0;
+
+    // 3A. 【後層】繪製麻布袋後壁與袋內深處（以及關袋過渡）
     ctx.save();
-    // 以袋子底部中心為基準點縮放，讓袋底穩穩貼地、上半部袋口自然張合！
     ctx.translate(bagX + shakeOffsetX, bagBottomY);
     ctx.scale(scaleX, scaleY);
 
@@ -497,10 +511,6 @@ export class GoldBagMode extends BaseMode {
     ctx.beginPath();
     ctx.arc(0, -bagH * 0.6, bagW * 0.75, 0, Math.PI * 2);
     ctx.fill();
-
-    // 雙圖平滑交叉淡入淡出 (Cross-fade Morph)
-    const hasOpen = openImg && openImg.complete && openImg.naturalWidth > 0;
-    const hasClosed = closedImg && closedImg.complete && closedImg.naturalWidth > 0;
 
     if (hasClosed && openT < 0.98) {
       ctx.save();
@@ -524,6 +534,27 @@ export class GoldBagMode extends BaseMode {
       ctx.fillStyle = '#b4834b';
       ctx.fill();
     }
+    ctx.restore();
+
+    // 3B. 【中間層】繪製掉落中＆正在沉入袋子裡的物品（會夾在後壁與前緣之間！）
+    const itemSize = Math.max(82, Math.min(118, height * 0.18));
+    for (const item of this.fallingItems) {
+      if (item.bounced) continue;
+      this.drawFallingItem(ctx, item, itemSize * (item.enterScale || 1));
+    }
+
+    // 3C. 【前層】疊加打開麻布袋的「前緣袋唇與袋身」，完美遮住掉進袋中的物品！
+    ctx.save();
+    ctx.translate(bagX + shakeOffsetX, bagBottomY);
+    ctx.scale(scaleX, scaleY);
+
+    if (hasOpenFront && openT > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = openT;
+      const drawW = bagH * (openFrontImg.naturalWidth / openFrontImg.naturalHeight);
+      ctx.drawImage(openFrontImg, -drawW / 2, -bagH, drawW, bagH);
+      ctx.restore();
+    }
 
     // 開合瞬間的袋口動態速度線 (讓開合動畫更有視覺張力)
     if (Math.abs(this.morphPop) > 0.08) {
@@ -534,11 +565,9 @@ export class GoldBagMode extends BaseMode {
       ctx.lineCap = 'round';
       const arcY = -bagH * 0.76;
       const arcSpread = bagW * (0.42 + (1 - Math.abs(this.morphPop)) * 0.18);
-      // 左側弧線
       ctx.beginPath();
       ctx.arc(-arcSpread, arcY, 16, Math.PI * 0.7, Math.PI * 1.3);
       ctx.stroke();
-      // 右側弧線
       ctx.beginPath();
       ctx.arc(arcSpread, arcY, 16, -Math.PI * 0.3, Math.PI * 0.3);
       ctx.stroke();
