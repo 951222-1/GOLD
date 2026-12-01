@@ -133,7 +133,7 @@ app.innerHTML = `
   <main class="shell">
     <header class="hero">
       <div>
-        <p class="eyebrow">MEDIAPIPE VISION INTERACTIVE</p>
+        <p class="eyebrow">★ 1849 CALIFORNIA GOLD RUSH · 體感淘金營地 ★</p>
         <h1 id="heroTitle">${MODES.goldpan.title}</h1>
         <p class="subtitle" id="heroSubtitle">${MODES.goldpan.subtitle}</p>
       </div>
