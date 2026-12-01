@@ -3,7 +3,68 @@ import { CameraManager } from './services/camera.js';
 import { visionEngine } from './services/vision.js';
 import { CanvasRenderer } from './render/renderer.js';
 import { GoldPanMode } from './modes/goldPanMode.js';
+import { GoldBagMode } from './modes/goldBagMode.js';
 import './style.css';
+
+const MODES = {
+  goldpan: {
+    key: 'goldpan',
+    tabLabel: '🪙 淘金洗泥沙',
+    title: '體感淘金洗泥沙 🪙',
+    subtitle: '雙手化作淘金盤深入溪流舀沙，自然晃動淘洗讓泥水漸漸澄澈，淘出大金塊與逗趣古怪雜物！',
+    emptyIcon: '🪙',
+    emptyTitle: '準備開始解壓淘金探險',
+    emptyDesc: '請點擊「啟動 Webcam」允許攝影機權限，放鬆心情，將雙手捧在鏡頭前自然晃動淘洗泥沙！',
+    steps: [
+      {
+        label: 'STEP 1. 舀取河沙',
+        title: '雙手下移浸入溪流',
+        desc: '雙手捧盤下移浸入畫面下方的流水波光處，舀起滿盤厚重沉甸甸的河底泥沙。',
+      },
+      {
+        label: 'STEP 2. 輕柔淘洗',
+        title: '雙手自然晃動沖洗',
+        desc: '雙手在胸前自然左右搖晃淘洗，泥水漸漸由混濁變清澈，雜質隨柔和水波洗淨！',
+      },
+      {
+        label: 'STEP 3. 解壓驚喜',
+        title: '碰觸或傾倒收穫',
+        desc: '溪水澄澈透底後，盤底的珍貴金沙、大金塊，或是生鏽螺絲、破皮鞋等驚喜顯現！',
+      },
+    ],
+    instance: new GoldPanMode(),
+  },
+  goldbag: {
+    key: 'goldbag',
+    tabLabel: '🎒 麻布袋接沙金',
+    title: '麻布袋接沙金 🎒',
+    subtitle: '雙手開合控制麻布袋口！張開袋口接住閃亮寶物，併攏束緊袋口把廢鐵雜物彈飛出去！',
+    emptyIcon: '🎒',
+    emptyTitle: '準備開始麻布袋接沙金',
+    emptyDesc: '請點擊「啟動 Webcam」允許攝影機權限，雙手張開＝打開麻布袋接寶，雙手併攏＝關起袋口彈開雜物！',
+    steps: [
+      {
+        label: 'STEP 1. 雙手張開',
+        title: '打開麻布袋接寶',
+        desc: '看到金沙、古金幣、狗頭金、紅寶石或琥珀落下時，雙手自然張開撐大袋口接住！',
+      },
+      {
+        label: 'STEP 2. 雙手併攏',
+        title: '關起袋口彈飛雜物',
+        desc: '看到破鞋、易開罐、魚骨頭或生鏽廢鐵時，雙手迅速併攏束緊袋口，把它們直接彈飛！',
+      },
+      {
+        label: 'STEP 3. 無盡舒壓',
+        title: '自由節奏累積財富',
+        desc: '沒有時間壓力，自由選擇要不要接，享受開袋收寶與關袋彈飛雜物的雙重快感！',
+      },
+    ],
+    instance: new GoldBagMode(),
+  },
+};
+
+let currentModeKey = 'goldpan';
+let activeMode = MODES[currentModeKey].instance;
 
 const app = document.querySelector('#app');
 app.innerHTML = `
@@ -11,8 +72,8 @@ app.innerHTML = `
     <header class="hero">
       <div>
         <p class="eyebrow">MEDIAPIPE VISION INTERACTIVE</p>
-        <h1>體感淘金洗泥沙 🪙</h1>
-        <p class="subtitle">雙手化作淘金盤深入溪流舀沙，自然晃動淘洗讓泥水漸漸澄澈，淘出大金塊與逗趣古怪雜物！</p>
+        <h1 id="heroTitle">${MODES.goldpan.title}</h1>
+        <p class="subtitle" id="heroSubtitle">${MODES.goldpan.subtitle}</p>
       </div>
       <div class="hero-actions">
         <button class="secondary icon-btn" id="soundToggle" title="音效開關">🔊 音效</button>
@@ -20,14 +81,25 @@ app.innerHTML = `
       </div>
     </header>
 
+    <nav class="mode-nav" id="modeNav" aria-label="遊戲模式選單">
+      ${Object.values(MODES)
+        .map(
+          (m) => `
+        <button class="mode-tab ${m.key === currentModeKey ? 'active' : ''}" data-mode="${m.key}">
+          ${m.tabLabel}
+        </button>`
+        )
+        .join('')}
+    </nav>
+
     <section class="stage-card">
       <div class="stage" id="stage">
         <video id="webcam" autoplay playsinline muted></video>
         <canvas id="overlay"></canvas>
         <div class="empty-state" id="emptyState">
-          <div class="camera-icon">🪙</div>
-          <h2>準備開始解壓淘金探險</h2>
-          <p>請點擊「啟動 Webcam」允許攝影機權限，放鬆心情，將雙手捧在鏡頭前畫圓淘洗泥沙！</p>
+          <div class="camera-icon" id="emptyIcon">${MODES.goldpan.emptyIcon}</div>
+          <h2 id="emptyTitle">${MODES.goldpan.emptyTitle}</h2>
+          <p id="emptyDesc">${MODES.goldpan.emptyDesc}</p>
         </div>
       </div>
 
@@ -44,23 +116,7 @@ app.innerHTML = `
       </div>
     </section>
 
-    <section class="info-grid">
-      <article>
-        <span class="info-label">STEP 1. 舀取河沙</span>
-        <strong>雙手下移浸入溪流</strong>
-        <small>雙手捧盤下移浸入畫面下方的流水波光處，舀起滿盤厚重沉甸甸的河底泥沙。</small>
-      </article>
-      <article>
-        <span class="info-label">STEP 2. 輕柔淘洗</span>
-        <strong>雙手自然晃動沖洗</strong>
-        <small>雙手在胸前自然左右搖晃淘洗，泥水漸漸由混濁變清澈，雜質隨柔和水波洗淨！</small>
-      </article>
-      <article>
-        <span class="info-label">STEP 3. 解壓驚喜</span>
-        <strong>碰觸或傾倒收穫</strong>
-        <small>溪水澄澈透底後，盤底的珍貴金沙、大金塊，或是生鏽螺絲、破皮鞋等驚喜顯現！</small>
-      </article>
-    </section>
+    <section class="info-grid" id="infoGrid"></section>
 
     <p class="footnote">提示：Webcam 權限僅供本頁瀏覽器即時本機運算，影像絕對不會上傳至伺服器。</p>
   </main>
@@ -70,6 +126,13 @@ const video = document.querySelector('#webcam');
 const canvas = document.querySelector('#overlay');
 const stage = document.querySelector('#stage');
 const emptyState = document.querySelector('#emptyState');
+const emptyIcon = document.querySelector('#emptyIcon');
+const emptyTitle = document.querySelector('#emptyTitle');
+const emptyDesc = document.querySelector('#emptyDesc');
+const heroTitle = document.querySelector('#heroTitle');
+const heroSubtitle = document.querySelector('#heroSubtitle');
+const modeNav = document.querySelector('#modeNav');
+const infoGrid = document.querySelector('#infoGrid');
 const startButton = document.querySelector('#startButton');
 const stopButton = document.querySelector('#stopButton');
 const resetButton = document.querySelector('#resetButton');
@@ -84,12 +147,60 @@ const extraMetric = document.querySelector('#extraMetric');
 
 const camera = new CameraManager(video);
 const renderer = new CanvasRenderer(canvas);
-const goldPanGame = new GoldPanMode();
 
 let running = false;
 let lastVideoTime = -1;
 let frameCount = 0;
 let lastFpsUpdate = performance.now();
+
+function renderModeMeta(modeKey) {
+  const cfg = MODES[modeKey];
+  if (!cfg) return;
+
+  heroTitle.textContent = cfg.title;
+  heroSubtitle.textContent = cfg.subtitle;
+  emptyIcon.textContent = cfg.emptyIcon;
+  emptyTitle.textContent = cfg.emptyTitle;
+  emptyDesc.textContent = cfg.emptyDesc;
+
+  infoGrid.innerHTML = cfg.steps
+    .map(
+      (s) => `
+      <article>
+        <span class="info-label">${s.label}</span>
+        <strong>${s.title}</strong>
+        <small>${s.desc}</small>
+      </article>`
+    )
+    .join('');
+
+  modeNav.querySelectorAll('.mode-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === modeKey);
+  });
+}
+
+function switchMode(modeKey) {
+  if (!MODES[modeKey] || modeKey === currentModeKey) return;
+  sound.init();
+  sound.playClick();
+
+  currentModeKey = modeKey;
+  activeMode = MODES[modeKey].instance;
+  renderModeMeta(modeKey);
+
+  if (running) {
+    renderer.clear(stage.clientWidth, stage.clientHeight);
+    activeMode.init(stage.clientWidth, stage.clientHeight);
+  }
+  updateMetricsUI();
+}
+
+modeNav.addEventListener('click', (e) => {
+  const btn = e.target.closest('.mode-tab');
+  if (btn && btn.dataset.mode) {
+    switchMode(btn.dataset.mode);
+  }
+});
 
 soundToggle.addEventListener('click', () => {
   sound.init();
@@ -105,7 +216,7 @@ window.addEventListener('pointerdown', () => {
 }, { once: true });
 
 function updateMetricsUI() {
-  const m = goldPanGame.getMetrics();
+  const m = activeMode.getMetrics();
   metricLabel.textContent = m.label;
   metricValue.textContent = String(m.count);
   extraMetric.textContent = `${m.status} (${m.detail || ''})`;
@@ -134,11 +245,11 @@ function renderLoop() {
       const { poseResult, handResult } = visionEngine.detect(
         video,
         timestamp,
-        goldPanGame.requirements
+        activeMode.requirements
       );
 
       renderer.clear(width, height);
-      goldPanGame.update({ handResult, poseResult }, renderer, width, height);
+      activeMode.update({ handResult, poseResult }, renderer, width, height);
 
       const detected = poseResult?.landmarks?.[0] || handResult?.landmarks?.length;
       detectionEl.textContent = detected ? '已偵測' : '未偵測';
@@ -167,7 +278,7 @@ async function start() {
     await camera.start();
 
     renderer.resize(stage);
-    goldPanGame.init(stage.clientWidth, stage.clientHeight);
+    activeMode.init(stage.clientWidth, stage.clientHeight);
 
     running = true;
     emptyState.hidden = true;
@@ -204,16 +315,17 @@ startButton.addEventListener('click', start);
 stopButton.addEventListener('click', stop);
 resetButton.addEventListener('click', () => {
   sound.playClick();
-  goldPanGame.reset();
-  goldPanGame.init(stage.clientWidth, stage.clientHeight);
+  activeMode.reset();
+  activeMode.init(stage.clientWidth, stage.clientHeight);
   updateMetricsUI();
 });
 
 window.addEventListener('resize', () => {
   if (running) {
     renderer.resize(stage);
-    goldPanGame.init(stage.clientWidth, stage.clientHeight);
+    activeMode.init(stage.clientWidth, stage.clientHeight);
   }
 });
 
+renderModeMeta(currentModeKey);
 updateMetricsUI();

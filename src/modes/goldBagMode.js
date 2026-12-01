@@ -1,0 +1,637 @@
+import { BaseMode } from './baseMode.js';
+import { sound } from '../services/audio.js';
+
+const BASE = import.meta.env.BASE_URL || './';
+const ASSETS_CACHE = {};
+
+function getAsset(name) {
+  if (!ASSETS_CACHE[name]) {
+    const img = new Image();
+    img.src = `${BASE}images/${name}`.replace('//', '/');
+    ASSETS_CACHE[name] = img;
+  }
+  return ASSETS_CACHE[name];
+}
+
+// 沿用淘金貴重寶物圖案 (雙手打開袋口接住！)
+const TREASURE_TYPES = [
+  { id: 'gold_dust', name: '天然淘金沙', imageName: 'gold_dust.png', icon: '✨', value: 800, weight: 10, color: '#facc15', isJunk: false, scale: 1.0 },
+  { id: 'gold_coin', name: '西班牙古金幣', imageName: 'gold_coin.png', icon: '🪙', value: 2500, weight: 35, color: '#f59e0b', isJunk: false, scale: 0.98 },
+  { id: 'gold_nugget', name: '天然狗頭金', imageName: 'gold_nugget.png', icon: '👑', value: 6500, weight: 80, color: '#fbbf24', isJunk: false, scale: 1.08 },
+  { id: 'ruby', name: '閃耀紅寶石', imageName: 'ruby.png', icon: '💎', value: 12000, weight: 15, color: '#f43f5e', isJunk: false, scale: 1.0 },
+  { id: 'amber', name: '遠古琥珀化石', imageName: 'amber.png', icon: '🦖', value: 20000, weight: 45, color: '#ea580c', isJunk: false, scale: 1.05 },
+];
+
+// 沿用淘金趣味雜物圖案 (雙手併攏關袋彈飛！)
+const JUNK_TYPES = [
+  { id: 'rusty_bolt', name: '生鏽大螺帽', imageName: 'rusty_bolt.png', icon: '🔩', value: 0, weight: 25, color: '#a8a29e', isJunk: true, scale: 0.95 },
+  { id: 'soda_can', name: '壓扁易開罐', imageName: 'soda_can.png', icon: '🥫', value: 0, weight: 12, color: '#ef4444', isJunk: true, scale: 1.02 },
+  { id: 'old_boot', name: '破爛泡水鞋', imageName: 'old_boot.png', icon: '👞', value: 0, weight: 220, color: '#b45309', isJunk: true, scale: 1.1 },
+  { id: 'rusty_key', name: '神祕生鏽鑰匙', imageName: 'rusty_key.png', icon: '🗝️', value: 0, weight: 18, color: '#d97706', isJunk: true, scale: 0.98 },
+  { id: 'old_magnet', name: '廢棄老磁鐵', imageName: 'old_magnet.png', icon: '🧲', value: 0, weight: 40, color: '#dc2626', isJunk: true, scale: 1.02 },
+  { id: 'fish_bone', name: '深山魚骨頭', imageName: 'fish_bone.png', icon: '🦴', value: 0, weight: 5, color: '#e2e8f0', isJunk: true, scale: 1.05 },
+];
+
+export class GoldBagMode extends BaseMode {
+  constructor() {
+    super('goldbag', '麻布袋接沙金', { needPose: false, needHand: true });
+
+    // 袋口開合狀態 (預設打開)
+    this.isBagOpen = true;
+    this.openAnim = 1.0; // 0 (關閉) ~ 1 (打開) 平滑動畫值
+    this.spreadRatio = 0.35; // 雙手開合比例
+    this.hasTwoHands = false;
+
+    // 麻布袋動態視覺反饋
+    this.bagBounce = 0; // 接到寶物 Q 彈
+    this.bagShake = 0; // 誤接雜物晃動
+    this.shieldFlash = 0; // 關袋彈飛閃光
+
+    // 掉落物、彈飛物、粒子與浮動提示
+    this.fallingItems = [];
+    this.sparkles = [];
+    this.impactRings = [];
+    this.popups = [];
+    this.nextSpawnTime = 0;
+
+    // 無盡模式累積統計
+    this.totalEarnings = 0;
+    this.caughtTreasures = 0;
+    this.blockedJunk = 0;
+    this.caughtJunk = 0;
+    this.combo = 0;
+    this.bestCombo = 0;
+
+    this.promptText = '🙌 雙手張開＝打開麻布袋接寶，雙手併攏＝關起袋口彈開雜物！';
+
+    this.preloadAssets();
+  }
+
+  preloadAssets() {
+    const list = [
+      'fp_river_scene.png',
+      'burlap_bag_open.png',
+      'burlap_bag_closed.png',
+      'fp_hand_left.png',
+      'fp_hand_right.png',
+      'gold_dust.png', 'gold_coin.png', 'gold_nugget.png', 'ruby.png', 'amber.png',
+      'rusty_bolt.png', 'soda_can.png', 'old_boot.png', 'rusty_key.png', 'old_magnet.png', 'fish_bone.png',
+    ];
+    list.forEach(getAsset);
+  }
+
+  init(width, height) {
+    this.reset();
+    this.nextSpawnTime = performance.now() + 900;
+  }
+
+  reset() {
+    this.count = 0;
+    this.totalEarnings = 0;
+    this.caughtTreasures = 0;
+    this.blockedJunk = 0;
+    this.caughtJunk = 0;
+    this.combo = 0;
+    this.bestCombo = 0;
+    this.isBagOpen = true;
+    this.openAnim = 1.0;
+    this.bagBounce = 0;
+    this.bagShake = 0;
+    this.shieldFlash = 0;
+    this.fallingItems = [];
+    this.sparkles = [];
+    this.impactRings = [];
+    this.popups = [];
+    this.nextSpawnTime = performance.now() + 900;
+    this.promptText = '🙌 雙手張開＝打開麻布袋接寶，雙手併攏＝關起袋口彈開雜物！';
+  }
+
+  // 取得左右手掌心位置
+  getHands(handResult, width, height) {
+    const hands = [];
+    if (handResult?.landmarks?.length) {
+      for (const h of handResult.landmarks) {
+        const palm = h[9] || h[0];
+        hands.push({
+          x: (1 - palm.x) * width,
+          y: palm.y * height,
+        });
+      }
+    }
+    hands.sort((a, b) => a.x - b.x);
+    return {
+      left: hands[0] || null,
+      right: hands[1] || null,
+    };
+  }
+
+  // 生成一個從上方落向麻布袋的寶物或雜物
+  spawnItem(width, height) {
+    // 62% 貴重寶物，38% 趣味雜物
+    const isJunk = Math.random() < 0.38;
+    const pool = isJunk ? JUNK_TYPES : TREASURE_TYPES;
+    const cfg = pool[Math.floor(Math.random() * pool.length)];
+
+    // 固定落在畫面中央麻布袋正上方（微幅隨機偏移增加自然感）
+    const xOffset = (Math.random() - 0.5) * Math.min(72, width * 0.08);
+    const baseSpeed = Math.max(2.6, height * 0.0052);
+
+    this.fallingItems.push({
+      ...cfg,
+      x: width * 0.5 + xOffset,
+      y: -55,
+      vx: (Math.random() - 0.5) * 0.35,
+      vy: baseSpeed * (0.9 + Math.random() * 0.25),
+      rotation: (Math.random() - 0.5) * 0.5,
+      rotSpeed: (Math.random() - 0.5) * 0.035,
+      bounced: false,
+      alpha: 1,
+    });
+  }
+
+  // 產生星光粒子
+  emitSparkles(x, y, color, count = 14) {
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + Math.random() * 0.3;
+      const spd = 2.2 + Math.random() * 4.5;
+      this.sparkles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - 2.0,
+        size: 3 + Math.random() * 4,
+        color,
+        alpha: 1,
+      });
+    }
+  }
+
+  // 繪製第一人稱雙臂抓著麻布袋兩側 (隨開合流暢張開與收攏)
+  drawHandsOnBag(ctx, width, height, bagX, bagY, bagW, bagH) {
+    const handL = getAsset('fp_hand_left.png');
+    const handR = getAsset('fp_hand_right.png');
+
+    // 袋口兩側抓取點：打開時寬闊、關閉時往中央束口收緊
+    const gripOffsetX = bagW * (0.16 + this.openAnim * 0.27);
+    const gripY = bagY - bagH * (0.16 + this.openAnim * 0.05);
+
+    // 左手臂
+    if (handL && handL.complete && handL.naturalWidth > 0) {
+      try {
+        const gripLx = bagX - gripOffsetX;
+        const gripLy = gripY;
+        const anchorLx = width * 0.04;
+        const anchorLy = height + 45;
+
+        const distL = Math.hypot(gripLx - anchorLx, gripLy - anchorLy);
+        const angleL = Math.atan2(gripLy - anchorLy, gripLx - anchorLx);
+
+        const srcDistL = Math.hypot(200, -290);
+        const srcAngleL = Math.atan2(-290, 200);
+        const scaleL = Math.max(0.25, Math.min(1.35, distL / srcDistL));
+        const rotL = angleL - srcAngleL;
+
+        ctx.save();
+        ctx.translate(gripLx, gripLy);
+        ctx.rotate(rotL);
+        ctx.scale(scaleL, scaleL);
+        ctx.drawImage(handL, -270, -70);
+        ctx.restore();
+      } catch (errL) {
+        console.warn('GoldBagMode left hand render error:', errL);
+      }
+    }
+
+    // 右手臂
+    if (handR && handR.complete && handR.naturalWidth > 0) {
+      try {
+        const gripRx = bagX + gripOffsetX;
+        const gripRy = gripY;
+        const anchorRx = width * 0.96;
+        const anchorRy = height + 45;
+
+        const distR = Math.hypot(gripRx - anchorRx, gripRy - anchorRy);
+        const angleR = Math.atan2(gripRy - anchorRy, gripRx - anchorRx);
+
+        const srcDistR = Math.hypot(-195, -290);
+        const srcAngleR = Math.atan2(-290, -195);
+        const scaleR = Math.max(0.25, Math.min(1.35, distR / srcDistR));
+        const rotR = angleR - srcAngleR;
+
+        ctx.save();
+        ctx.translate(gripRx, gripRy);
+        ctx.rotate(rotR);
+        ctx.scale(scaleR, scaleR);
+        ctx.drawImage(handR, -55, -70);
+        ctx.restore();
+      } catch (errR) {
+        console.warn('GoldBagMode right hand render error:', errR);
+      }
+    }
+  }
+
+  update({ handResult }, renderer, width, height) {
+    const ctx = renderer.ctx;
+    const now = performance.now();
+
+    // 1. 偵測雙手開合距離 (含防抖動遲滯區間)
+    const { left, right } = this.getHands(handResult, width, height);
+    if (left && right) {
+      this.hasTwoHands = true;
+      const dist = Math.hypot(right.x - left.x, (right.y - left.y) * 0.35);
+      const rawRatio = dist / Math.max(1, width);
+      this.spreadRatio += (rawRatio - this.spreadRatio) * 0.35;
+
+      const prevOpen = this.isBagOpen;
+      if (this.isBagOpen && this.spreadRatio < 0.21) {
+        this.isBagOpen = false;
+      } else if (!this.isBagOpen && this.spreadRatio > 0.27) {
+        this.isBagOpen = true;
+      }
+
+      if (prevOpen !== this.isBagOpen) {
+        sound.playClick();
+      }
+    } else {
+      this.hasTwoHands = false;
+    }
+
+    // 平滑開合動畫值
+    const targetAnim = this.isBagOpen ? 1.0 : 0.0;
+    this.openAnim += (targetAnim - this.openAnim) * 0.24;
+
+    // 彈性衰減
+    this.bagBounce *= 0.84;
+    this.bagShake *= 0.85;
+    this.shieldFlash *= 0.86;
+
+    // 2. 定時生成掉落寶物／雜物 (畫面上最多同時 2 個未彈飛物品，維持清爽不眼花)
+    const activeFalling = this.fallingItems.filter((it) => !it.bounced).length;
+    if (now >= this.nextSpawnTime && activeFalling < 2) {
+      this.spawnItem(width, height);
+      this.nextSpawnTime = now + 1650 + Math.random() * 650;
+    }
+
+    // 計算麻布袋尺寸與袋口碰撞高度
+    const bagH = Math.max(175, Math.min(275, height * 0.45));
+    const bagW = bagH * (this.isBagOpen ? 0.95 : 0.79);
+    const bagX = width * 0.5;
+    const bagY = height * 0.75;
+    const mouthY = bagY - bagH * 0.34;
+
+    // 3. 更新掉落與彈飛物理
+    for (let i = this.fallingItems.length - 1; i >= 0; i--) {
+      const item = this.fallingItems[i];
+      item.x += item.vx;
+      item.y += item.vy;
+      item.rotation += item.rotSpeed;
+
+      if (item.bounced) {
+        // 彈飛後受重力劃出拋物線飛出畫面
+        item.vy += 0.48;
+        item.alpha -= 0.016;
+        if (item.y > height + 120 || item.x < -120 || item.x > width + 120 || item.alpha <= 0) {
+          this.fallingItems.splice(i, 1);
+        }
+        continue;
+      }
+
+      // 抵達麻布袋袋口高度
+      if (item.y >= mouthY) {
+        if (this.isBagOpen) {
+          // 🟢 袋口打開 -> 掉入袋中！
+          if (!item.isJunk) {
+            this.totalEarnings += item.value;
+            this.caughtTreasures += 1;
+            this.count = this.caughtTreasures;
+            this.combo += 1;
+            if (this.combo > this.bestCombo) this.bestCombo = this.combo;
+
+            this.bagBounce = 1.0;
+            sound.playCoinClink();
+            this.emitSparkles(bagX, mouthY, item.color, 16);
+
+            const comboTag = this.combo >= 3 ? ` 🔥x${this.combo}` : '';
+            this.popups.push({
+              x: bagX,
+              y: mouthY - 24,
+              text: `${item.icon} ${item.name} +$${item.value.toLocaleString()}${comboTag}`,
+              color: item.color,
+              alpha: 1.0,
+              imageName: item.imageName,
+            });
+            this.promptText = `✨ 漂亮接住 ${item.name}！繼續保持！`;
+          } else {
+            // 誤接雜物
+            this.caughtJunk += 1;
+            this.combo = 0;
+            this.bagShake = 1.0;
+            sound.playJunk();
+
+            this.popups.push({
+              x: bagX,
+              y: mouthY - 24,
+              text: `${item.icon} 裝到 ${item.name} 了！下次關袋擋掉～`,
+              color: '#f87171',
+              alpha: 1.0,
+              imageName: item.imageName,
+            });
+            this.promptText = `😅 哎呀！${item.name} 掉進袋子了，看到雜物記得雙手併攏關袋喔！`;
+          }
+          this.fallingItems.splice(i, 1);
+        } else {
+          // 🛡️ 袋口關閉 -> 物理彈飛出去！
+          item.bounced = true;
+          item.y = mouthY - 6;
+          const dir = item.x >= bagX ? 1 : -1;
+          item.vx = dir * (6.8 + Math.random() * 4.2);
+          item.vy = -(9.5 + Math.random() * 3.2);
+          item.rotSpeed = dir * (0.16 + Math.random() * 0.08);
+
+          this.shieldFlash = 1.0;
+          this.bagBounce = 0.45;
+          this.impactRings.push({
+            x: bagX,
+            y: mouthY,
+            radius: 20,
+            maxRadius: bagW * 0.65,
+            color: item.isJunk ? '#38bdf8' : '#fbbf24',
+            alpha: 0.9,
+          });
+
+          if (item.isJunk) {
+            this.blockedJunk += 1;
+            this.combo += 1;
+            if (this.combo > this.bestCombo) this.bestCombo = this.combo;
+            sound.playSparkle();
+            this.emitSparkles(bagX, mouthY, '#7dd3fc', 10);
+
+            this.popups.push({
+              x: bagX,
+              y: mouthY - 28,
+              text: `🛡️ 漂亮彈開 ${item.name}！`,
+              color: '#38bdf8',
+              alpha: 1.0,
+              imageName: null,
+            });
+            this.promptText = `🛡️ 反應超快！成功把 ${item.name} 彈飛出去！`;
+          } else {
+            sound.playClick();
+            this.popups.push({
+              x: bagX,
+              y: mouthY - 28,
+              text: `💨 ${item.name} 被彈走了！`,
+              color: '#fde68a',
+              alpha: 1.0,
+              imageName: null,
+            });
+            this.promptText = `💨 可惜！${item.name} 被關起的袋口彈走了，看到寶物記得張開雙手喔！`;
+          }
+        }
+      }
+    }
+
+    // 4. 更新星光粒子、撞擊波紋與浮動文字
+    for (let i = this.sparkles.length - 1; i >= 0; i--) {
+      const s = this.sparkles[i];
+      s.x += s.vx;
+      s.y += s.vy;
+      s.vy += 0.12;
+      s.alpha -= 0.028;
+      if (s.alpha <= 0) this.sparkles.splice(i, 1);
+    }
+
+    for (let i = this.impactRings.length - 1; i >= 0; i--) {
+      const ring = this.impactRings[i];
+      ring.radius += 6.5;
+      ring.alpha -= 0.055;
+      if (ring.alpha <= 0) this.impactRings.splice(i, 1);
+    }
+
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const pop = this.popups[i];
+      pop.y -= 1.2;
+      pop.alpha -= 0.016;
+      if (pop.alpha <= 0) this.popups.splice(i, 1);
+    }
+
+    // 5. 渲染畫面
+    this.renderCanvas(ctx, width, height, bagX, bagY, bagW, bagH, mouthY, left, right, now);
+  }
+
+  renderCanvas(ctx, width, height, bagX, bagY, bagW, bagH, mouthY, left, right, now) {
+    ctx.save();
+
+    // 1. 沿用山林溪流底圖
+    const riverScene = getAsset('fp_river_scene.png');
+    if (riverScene.complete && riverScene.naturalWidth > 0) {
+      ctx.drawImage(riverScene, 0, 0, width, height);
+    } else {
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+      bgGrad.addColorStop(0, '#7dd3fc');
+      bgGrad.addColorStop(1, '#075985');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // 輕微柔暗遮罩讓上方掉落寶物更醒目
+    ctx.fillStyle = 'rgba(7, 17, 31, 0.14)';
+    ctx.fillRect(0, 0, width, height);
+
+    // 2. 繪製落點輔助微光線 (讓玩家清楚知道掉落軌道)
+    ctx.save();
+    const laneGrad = ctx.createLinearGradient(0, 0, 0, mouthY);
+    laneGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    laneGrad.addColorStop(0.5, this.isBagOpen ? 'rgba(250, 204, 21, 0.10)' : 'rgba(56, 189, 248, 0.10)');
+    laneGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = laneGrad;
+    ctx.fillRect(bagX - 55, 0, 110, mouthY);
+    ctx.restore();
+
+    // 3. 繪製尚未彈飛的掉落物 (在麻布袋之前繪製，更有掉進袋中的層次感)
+    const itemSize = Math.max(82, Math.min(118, height * 0.18));
+    for (const item of this.fallingItems) {
+      if (item.bounced) continue;
+      this.drawFallingItem(ctx, item, itemSize);
+    }
+
+    // 4. 繪製下方中央麻布袋 (支援 Q 彈與搖晃回饋)
+    const bagImg = getAsset(this.isBagOpen ? 'burlap_bag_open.png' : 'burlap_bag_closed.png');
+    const shakeOffsetX = Math.sin(now * 0.05) * 14 * this.bagShake;
+    const scaleX = 1 + this.bagBounce * 0.12;
+    const scaleY = 1 - this.bagBounce * 0.09;
+
+    ctx.save();
+    ctx.translate(bagX + shakeOffsetX, bagY);
+    ctx.scale(scaleX, scaleY);
+
+    // 袋口光環提示 (打開＝暖金接寶光暈，關閉＝淡藍防護光暈)
+    const auraGrad = ctx.createRadialGradient(0, -bagH * 0.1, 20, 0, -bagH * 0.1, bagW * 0.72);
+    if (this.isBagOpen) {
+      auraGrad.addColorStop(0, 'rgba(250, 204, 21, 0.28)');
+      auraGrad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+    } else {
+      auraGrad.addColorStop(0, `rgba(56, 189, 248, ${0.28 + this.shieldFlash * 0.45})`);
+      auraGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    }
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.arc(0, -bagH * 0.1, bagW * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (bagImg && bagImg.complete && bagImg.naturalWidth > 0) {
+      const drawW = bagH * (bagImg.naturalWidth / bagImg.naturalHeight);
+      ctx.drawImage(bagImg, -drawW / 2, -bagH / 2, drawW, bagH);
+    } else {
+      // 後備繪圖
+      ctx.beginPath();
+      ctx.ellipse(0, 0, bagW * 0.45, bagH * 0.45, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#b4834b';
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 5. 繪製已彈飛的物品 (在麻布袋前方飛出)
+    for (const item of this.fallingItems) {
+      if (!item.bounced) continue;
+      this.drawFallingItem(ctx, item, itemSize);
+    }
+
+    // 6. 繪製撞擊波紋與星光粒子
+    for (const ring of this.impactRings) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, ring.alpha);
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, ring.radius, 0, Math.PI * 2);
+      ctx.strokeStyle = ring.color;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const s of this.sparkles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, s.alpha);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 7. 繪製雙手臂握住麻布袋兩側
+    this.drawHandsOnBag(ctx, width, height, bagX + shakeOffsetX, bagY, bagW, bagH);
+
+    // 8. 繪製浮動得分／擋掉提示
+    for (const pop of this.popups) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, pop.alpha);
+      if (pop.imageName) {
+        const popImg = getAsset(pop.imageName);
+        if (popImg.complete && popImg.naturalWidth > 0) {
+          ctx.drawImage(popImg, pop.x - 36, pop.y - 76, 72, 72);
+        }
+      }
+      ctx.font = 'bold 20px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = pop.color;
+      ctx.shadowColor = 'rgba(0,0,0,0.95)';
+      ctx.shadowBlur = 7;
+      ctx.fillText(pop.text, pop.x, pop.y + 16);
+      ctx.restore();
+    }
+
+    // 9. 頂部引導與麻布袋狀態膠囊
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = 'rgba(0,0,0,0.9)';
+    ctx.shadowBlur = 6;
+    ctx.fillText(this.promptText, width / 2, 34);
+
+    // 袋口開合狀態膠囊 (左下角清晰提示)
+    const pillX = 20;
+    const pillY = 20;
+    const pillW = 195;
+    const pillH = 38;
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = this.isBagOpen ? 'rgba(20, 83, 45, 0.85)' : 'rgba(12, 74, 110, 0.88)';
+    ctx.strokeStyle = this.isBagOpen ? '#4ade80' : '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 19);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(
+      this.isBagOpen ? '🟢 袋口打開：接取中' : '🛡️ 袋口關閉：彈開中',
+      pillX + 16,
+      pillY + 24
+    );
+
+    // 雙手即時追蹤光點
+    [left, right].forEach((h) => {
+      if (h) {
+        ctx.beginPath();
+        ctx.arc(h.x, h.y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = this.isBagOpen ? 'rgba(74, 222, 128, 0.85)' : 'rgba(56, 189, 248, 0.85)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(h.x, h.y, 14, 0, Math.PI * 2);
+        ctx.strokeStyle = this.isBagOpen ? 'rgba(134, 239, 172, 0.9)' : 'rgba(125, 211, 252, 0.9)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    });
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  drawFallingItem(ctx, item, baseSize) {
+    const img = getAsset(item.imageName);
+    const drawSize = baseSize * (item.scale || 1);
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, item.alpha);
+    ctx.translate(item.x, item.y);
+
+    // 柔和識別光暈：寶物微金光、雜物微暗紅灰光，一眼好辨識
+    const glow = ctx.createRadialGradient(0, 0, drawSize * 0.12, 0, 0, drawSize * 0.68);
+    if (!item.isJunk) {
+      glow.addColorStop(0, 'rgba(250, 204, 21, 0.55)');
+      glow.addColorStop(1, 'rgba(250, 204, 21, 0)');
+    } else {
+      glow.addColorStop(0, 'rgba(239, 68, 68, 0.35)');
+      glow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    }
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, drawSize * 0.68, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.rotate(item.rotation);
+    if (img && img.complete && img.naturalWidth > 0) {
+      ctx.drawImage(img, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
+    } else {
+      ctx.font = '44px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.icon, 0, 0);
+    }
+    ctx.restore();
+  }
+
+  getMetrics() {
+    return {
+      count: this.caughtTreasures,
+      label: '接得寶物數',
+      status: `💰 袋中財富 $${this.totalEarnings.toLocaleString()}`,
+      detail: `🛡️ 彈開雜物 ${this.blockedJunk} | 連擊 x${this.combo} (${this.isBagOpen ? '開袋中' : '關袋中'})`,
+    };
+  }
+}
