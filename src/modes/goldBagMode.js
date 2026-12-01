@@ -80,13 +80,18 @@ export class GoldBagMode extends BaseMode {
     this.isFever = false;
     this.isFinished = false;
 
-    // 關卡漸進狀態
+    // 關卡漸進狀態 (共 5 個階段，每階段 30 秒，換關休息 5 秒)
     this.stage = 1;
+    this.maxStages = 5;
+    this.stageDurationSec = 30;
+    this.stageRemainingSec = 30;
+    this.restDurationSec = 5;
     this.stageEarnings = 0;
-    this.stageTarget = 12000;
+    this.stageTarget = 10000;
     this.lives = 3;
     this.maxLives = 3;
     this.stageClearUntil = 0;
+    this.isAllClear = false;
     this.isGameOver = false;
 
     this.promptText = '🙌 雙手張開＝打開麻布袋接寶，雙手併攏＝關起袋口彈開雜物！';
@@ -107,10 +112,8 @@ export class GoldBagMode extends BaseMode {
   }
 
   getStageTarget(stageNum) {
-    if (stageNum === 1) return 12000;
-    if (stageNum === 2) return 25000;
-    if (stageNum === 3) return 40000;
-    return 40000 + (stageNum - 3) * 18000;
+    const targets = [10000, 16000, 22000, 28000, 35000];
+    return targets[Math.min(targets.length - 1, Math.max(0, stageNum - 1))];
   }
 
   getComboMultiplier() {
@@ -163,18 +166,20 @@ export class GoldBagMode extends BaseMode {
     this.isFever = false;
     this.isFinished = false;
 
-    // 關卡漸進重置
+    // 關卡漸進重置 (5 階段、每階段 30 秒、換關休息 5 秒)
     this.stage = 1;
+    this.stageRemainingSec = this.stageDurationSec;
     this.stageEarnings = 0;
     this.stageTarget = this.getStageTarget(1);
     this.lives = this.maxLives;
     this.stageClearUntil = 0;
+    this.isAllClear = false;
     this.isGameOver = false;
 
     if (this.variant === 'timed') {
       this.promptText = '⏱️ 60秒限時開跑！張開接寶、併攏彈開雜物，衝刺最高財富！';
     } else if (this.variant === 'stages') {
-      this.promptText = `🏆 第 1 關目標 $${this.stageTarget.toLocaleString()}！小心別把雜物裝進袋子！`;
+      this.promptText = `🏆 第 1 / ${this.maxStages} 關（30秒）目標 $${this.stageTarget.toLocaleString()}！小心別裝到雜物！`;
     } else {
       this.promptText = '🙌 雙手張開＝打開麻布袋接寶，雙手併攏＝關起袋口彈開雜物！';
     }
@@ -320,7 +325,7 @@ export class GoldBagMode extends BaseMode {
     this.morphPop *= 0.82;
 
     // 1B. 玩法專屬計時／過關狀態更新
-    const isPausedForOverlay = this.isFinished || this.isGameOver || (now < this.stageClearUntil);
+    const isPausedForOverlay = this.isFinished || this.isAllClear || this.isGameOver || (now < this.stageClearUntil);
 
     if (this.variant === 'timed' && !this.isFinished) {
       this.remainingSec = Math.max(0, this.remainingSec - dt);
@@ -338,15 +343,26 @@ export class GoldBagMode extends BaseMode {
       }
     }
 
-    // 關卡過關短暫慶祝完畢 -> 自動進入下一關
-    if (this.variant === 'stages' && this.stageClearUntil > 0 && now >= this.stageClearUntil) {
-      this.stageClearUntil = 0;
-      this.stage += 1;
-      this.stageEarnings = 0;
-      this.stageTarget = this.getStageTarget(this.stage);
-      this.lives = this.maxLives;
-      this.nextSpawnTime = now + 750;
-      this.promptText = `🏆 第 ${this.stage} 關開始！目標 $${this.stageTarget.toLocaleString()}，節奏加快囉！`;
+    // 關卡模式：每階段 30 秒倒數 & 換關休息 5 秒
+    if (this.variant === 'stages' && !this.isGameOver && !this.isAllClear) {
+      if (this.stageClearUntil > 0) {
+        // 5 秒休息結束 -> 自動進入下一階段
+        if (now >= this.stageClearUntil) {
+          this.stageClearUntil = 0;
+          this.stage += 1;
+          this.stageRemainingSec = this.stageDurationSec;
+          this.stageEarnings = 0;
+          this.stageTarget = this.getStageTarget(this.stage);
+          this.lives = this.maxLives;
+          this.nextSpawnTime = now + 700;
+          this.promptText = `🏆 第 ${this.stage} / ${this.maxStages} 關開始（30秒）！目標 $${this.stageTarget.toLocaleString()}！`;
+        }
+      } else {
+        this.stageRemainingSec = Math.max(0, this.stageRemainingSec - dt);
+        if (this.stageRemainingSec <= 0) {
+          this.completeCurrentStage(width, height, now, false);
+        }
+      }
     }
 
     // 2. 定時生成掉落寶物／雜物
@@ -454,16 +470,11 @@ export class GoldBagMode extends BaseMode {
             });
             this.promptText = `✨ 漂亮接住 ${item.name}！繼續保持！`;
 
-            // 關卡模式過關判定
-            if (this.variant === 'stages' && !this.isGameOver && now >= this.stageClearUntil) {
+            // 關卡模式過關判定 (達標即提早過關，進入 5 秒休息或全破 5 關！)
+            if (this.variant === 'stages' && !this.isGameOver && !this.isAllClear && now >= this.stageClearUntil) {
               this.stageEarnings += earned;
               if (this.stageEarnings >= this.stageTarget) {
-                this.stageClearUntil = now + 2800;
-                this.fallingItems = [];
-                this.pendingDoubleSpawn = null;
-                sound.playVictoryApplause();
-                this.emitCelebration(width, height);
-                this.promptText = `🎉 太棒了！第 ${this.stage} 關達標過關！準備進入第 ${this.stage + 1} 關！`;
+                this.completeCurrentStage(width, height, now, true);
               }
             }
           } else {
@@ -771,10 +782,10 @@ export class GoldBagMode extends BaseMode {
     // 9. HUD：頂部提示、袋口開合膠囊、玩法專屬儀表（倒數計時／關卡進度與愛心）
     this.renderHUD(ctx, width, height, left, right, now);
 
-    // 10. 過關慶祝 / 限時結算 / 闖關結束卡片
+    // 10. 過關 5 秒休息倒數 / 限時結算 / 全破 5 關 / 闖關結束卡片
     if (this.variant === 'stages' && now < this.stageClearUntil) {
-      this.renderStageClearBanner(ctx, width, height);
-    } else if (this.isFinished || this.isGameOver) {
+      this.renderStageClearBanner(ctx, width, height, now);
+    } else if (this.isFinished || this.isAllClear || this.isGameOver) {
       this.renderResultOverlay(ctx, width, height);
     }
 
@@ -843,38 +854,43 @@ export class GoldBagMode extends BaseMode {
       ctx.restore();
     } else if (this.variant === 'stages') {
       const boxY = 66;
+      const stageSec = Math.ceil(this.stageRemainingSec);
       ctx.save();
       ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
       ctx.strokeStyle = '#fbbf24';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(pillX, boxY, 215, 76, 14);
+      ctx.roundRect(pillX, boxY, 235, 92, 14);
       ctx.fill();
       ctx.stroke();
 
       const hearts = '❤️'.repeat(this.lives) + '🖤'.repeat(Math.max(0, this.maxLives - this.lives));
       ctx.font = 'bold 15px sans-serif';
       ctx.fillStyle = '#fde047';
-      ctx.fillText(`🏆 第 ${this.stage} 關   ${hearts}`, pillX + 14, boxY + 24);
+      ctx.fillText(`🏆 第 ${this.stage} / ${this.maxStages} 關   ${hearts}`, pillX + 14, boxY + 24);
 
-      ctx.font = 'bold 13px sans-serif';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillStyle = stageSec <= 8 ? '#f87171' : '#7dd3fc';
+      ctx.fillText(`⏱️ 本關剩餘 ${stageSec} 秒`, pillX + 14, boxY + 46);
+
+      ctx.font = 'bold 12px sans-serif';
       ctx.fillStyle = '#e2e8f0';
       ctx.fillText(
-        `進度 $${this.stageEarnings.toLocaleString()} / $${this.stageTarget.toLocaleString()}`,
+        `目標 $${this.stageEarnings.toLocaleString()} / $${this.stageTarget.toLocaleString()}`,
         pillX + 14,
-        boxY + 46
+        boxY + 66
       );
 
       // 目標進度條
-      const pBarW = 185;
+      const pBarW = 205;
       const pct = Math.min(1, this.stageEarnings / Math.max(1, this.stageTarget));
       ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
       ctx.beginPath();
-      ctx.roundRect(pillX + 14, boxY + 56, pBarW, 8, 4);
+      ctx.roundRect(pillX + 14, boxY + 74, pBarW, 8, 4);
       ctx.fill();
       ctx.fillStyle = '#facc15';
       ctx.beginPath();
-      ctx.roundRect(pillX + 14, boxY + 56, Math.max(6, pBarW * pct), 8, 4);
+      ctx.roundRect(pillX + 14, boxY + 74, Math.max(6, pBarW * pct), 8, 4);
       ctx.fill();
       ctx.restore();
     }
@@ -897,14 +913,32 @@ export class GoldBagMode extends BaseMode {
     ctx.restore();
   }
 
-  renderStageClearBanner(ctx, width, height) {
-    ctx.save();
-    const cardW = Math.min(460, width - 40);
-    const cardH = 140;
-    const cx = width / 2;
-    const cy = height * 0.4;
+  // 完成目前階段：若為第 5 關則全破大勝利，否則進入 5 秒休息倒數
+  completeCurrentStage(width, height, now, hitTarget) {
+    this.fallingItems = [];
+    this.pendingDoubleSpawn = null;
+    sound.playVictoryApplause();
+    this.emitCelebration(width, height);
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    if (this.stage >= this.maxStages) {
+      this.isAllClear = true;
+      this.promptText = '👑 恭喜全破全部 5 個階段！點擊「重設計數/分數」可再挑戰一次！';
+    } else {
+      this.stageClearUntil = now + this.restDurationSec * 1000;
+      const reason = hitTarget ? '達標過關' : '時間到完成';
+      this.promptText = `🎉 第 ${this.stage} 關${reason}！先休息 5 秒鐘，準備迎接第 ${this.stage + 1} / ${this.maxStages} 關！`;
+    }
+  }
+
+  renderStageClearBanner(ctx, width, height, now) {
+    ctx.save();
+    const restLeft = Math.max(1, Math.ceil((this.stageClearUntil - now) / 1000));
+    const cardW = Math.min(480, width - 40);
+    const cardH = 175;
+    const cx = width / 2;
+    const cy = height * 0.42;
+
+    ctx.fillStyle = 'rgba(24, 15, 9, 0.92)';
     ctx.strokeStyle = '#facc15';
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -913,13 +947,17 @@ export class GoldBagMode extends BaseMode {
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.font = 'bold 30px sans-serif';
+    ctx.font = 'bold 28px sans-serif';
     ctx.fillStyle = '#fde047';
-    ctx.fillText(`🎉 第 ${this.stage} 關 達標過關！`, cx, cy - 10);
+    ctx.fillText(`🎉 第 ${this.stage} / ${this.maxStages} 關 過關！`, cx, cy - 36);
 
-    ctx.font = 'bold 16px sans-serif';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText(`☕ 休息倒數：${restLeft} 秒`, cx, cy + 8);
+
+    ctx.font = 'bold 15px sans-serif';
     ctx.fillStyle = '#f8fafc';
-    ctx.fillText(`愛心已補滿 ❤️❤️❤️  準備迎接第 ${this.stage + 1} 關！`, cx, cy + 32);
+    ctx.fillText(`雙手放鬆一下～ 愛心已補滿 ❤️❤️❤️  即將進入第 ${this.stage + 1} 關！`, cx, cy + 48);
     ctx.restore();
   }
 
@@ -928,13 +966,14 @@ export class GoldBagMode extends BaseMode {
     ctx.fillStyle = 'rgba(2, 8, 23, 0.68)';
     ctx.fillRect(0, 0, width, height);
 
-    const cardW = Math.min(460, width - 40);
-    const cardH = 260;
+    const cardW = Math.min(480, width - 40);
+    const cardH = 265;
     const cx = width / 2;
     const cy = height / 2;
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
-    ctx.strokeStyle = this.isFinished ? '#facc15' : '#f87171';
+    const isVictory = this.isFinished || this.isAllClear;
+    ctx.fillStyle = 'rgba(24, 15, 9, 0.95)';
+    ctx.strokeStyle = isVictory ? '#facc15' : '#f87171';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 22);
@@ -942,7 +981,15 @@ export class GoldBagMode extends BaseMode {
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    if (this.isFinished) {
+    if (this.isAllClear) {
+      ctx.font = 'bold 28px sans-serif';
+      ctx.fillStyle = '#fde047';
+      ctx.fillText('🏆 恭喜全破 5 大階段！', cx, cy - 82);
+
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillStyle = '#4ade80';
+      ctx.fillText('獲得最高榮耀：👑 1849 傳奇淘金大師', cx, cy - 42);
+    } else if (this.isFinished) {
       ctx.font = 'bold 28px sans-serif';
       ctx.fillStyle = '#fde047';
       ctx.fillText('🎉 60秒限時挑戰完成！', cx, cy - 82);
@@ -957,7 +1004,7 @@ export class GoldBagMode extends BaseMode {
 
       ctx.font = 'bold 20px sans-serif';
       ctx.fillStyle = '#fde047';
-      ctx.fillText(`最高突破至：第 ${this.stage} 關`, cx, cy - 42);
+      ctx.fillText(`最高突破至：第 ${this.stage} / ${this.maxStages} 關`, cx, cy - 42);
     }
 
     ctx.font = 'bold 20px sans-serif';
@@ -1022,9 +1069,9 @@ export class GoldBagMode extends BaseMode {
     }
     if (this.variant === 'stages') {
       return {
-        count: this.stage,
-        label: '目前關卡',
-        status: `💰 $${this.stageEarnings.toLocaleString()} / $${this.stageTarget.toLocaleString()}`,
+        count: `${this.stage}/${this.maxStages}`,
+        label: '目前階段',
+        status: `⏱️ ${Math.ceil(this.stageRemainingSec)}s | 💰 $${this.stageEarnings.toLocaleString()} / $${this.stageTarget.toLocaleString()}`,
         detail: `❤️x${this.lives} | 總財富 $${this.totalEarnings.toLocaleString()}`,
       };
     }
