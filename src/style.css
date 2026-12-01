@@ -122,6 +122,61 @@ body {
   box-shadow: 0 2px 10px rgba(34, 211, 238, 0.3);
 }
 
+/* 麻布袋子模式選單列 (點進麻布袋後展開三個模式) */
+.sub-mode-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -6px 0 14px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(15, 29, 52, 0.85);
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.sub-mode-nav[hidden] {
+  display: none;
+}
+
+.sub-mode-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde047;
+  letter-spacing: 0.06em;
+  margin-right: 4px;
+}
+
+.sub-mode-tab {
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sub-mode-tab:hover {
+  color: #ffffff;
+  border-color: rgba(250, 204, 21, 0.65);
+  background: rgba(250, 204, 21, 0.12);
+}
+
+.sub-mode-tab.active {
+  background: #facc15;
+  color: #1e1b08;
+  border-color: #facc15;
+  box-shadow: 0 2px 10px rgba(250, 204, 21, 0.35);
+}
+
 /* 舞台卡片 */
 .stage-card {
   padding: 16px;

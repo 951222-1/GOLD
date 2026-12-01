@@ -117,8 +117,16 @@ const MODES = {
   },
 };
 
+let currentGameGroup = 'goldpan'; // 'goldpan' | 'goldbag'
+let lastGoldBagSubMode = 'goldbag'; // 'goldbag' | 'goldbagTimed' | 'goldbagStages'
 let currentModeKey = 'goldpan';
 let activeMode = MODES[currentModeKey].instance;
+
+const BAG_SUBMODES = [
+  { key: 'goldbag', label: '♾️ 無盡舒壓' },
+  { key: 'goldbagTimed', label: '⏱️ 60秒衝刺' },
+  { key: 'goldbagStages', label: '🏆 關卡漸進' },
+];
 
 const app = document.querySelector('#app');
 app.innerHTML = `
@@ -135,15 +143,19 @@ app.innerHTML = `
       </div>
     </header>
 
-    <nav class="mode-nav" id="modeNav" aria-label="遊戲模式選單">
-      ${Object.values(MODES)
-        .map(
-          (m) => `
-        <button class="mode-tab ${m.key === currentModeKey ? 'active' : ''}" data-mode="${m.key}">
-          ${m.tabLabel}
+    <nav class="mode-nav" id="modeNav" aria-label="主遊戲選單">
+      <button class="mode-tab active" data-group="goldpan">🪙 淘金洗泥沙</button>
+      <button class="mode-tab" data-group="goldbag">🎒 麻布袋接沙金</button>
+    </nav>
+
+    <nav class="sub-mode-nav" id="bagSubNav" aria-label="麻布袋模式選單" hidden>
+      <span class="sub-mode-label">選擇麻布袋玩法：</span>
+      ${BAG_SUBMODES.map(
+        (sub) => `
+        <button class="sub-mode-tab ${sub.key === lastGoldBagSubMode ? 'active' : ''}" data-mode="${sub.key}">
+          ${sub.label}
         </button>`
-        )
-        .join('')}
+      ).join('')}
     </nav>
 
     <section class="stage-card">
@@ -186,6 +198,7 @@ const emptyDesc = document.querySelector('#emptyDesc');
 const heroTitle = document.querySelector('#heroTitle');
 const heroSubtitle = document.querySelector('#heroSubtitle');
 const modeNav = document.querySelector('#modeNav');
+const bagSubNav = document.querySelector('#bagSubNav');
 const infoGrid = document.querySelector('#infoGrid');
 const startButton = document.querySelector('#startButton');
 const stopButton = document.querySelector('#stopButton');
@@ -229,20 +242,34 @@ function renderModeMeta(modeKey) {
     .join('');
 
   modeNav.querySelectorAll('.mode-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.group === currentGameGroup);
+  });
+
+  // 點進「麻布袋接沙金」時展開三個子模式；切回淘金洗泥沙時隱藏
+  bagSubNav.hidden = currentGameGroup !== 'goldbag';
+  bagSubNav.querySelectorAll('.sub-mode-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.mode === modeKey);
   });
 }
 
 function switchMode(modeKey) {
-  if (!MODES[modeKey] || modeKey === currentModeKey) return;
+  if (!MODES[modeKey]) return;
+  const isBag = modeKey !== 'goldpan';
+  currentGameGroup = isBag ? 'goldbag' : 'goldpan';
+  if (isBag) {
+    lastGoldBagSubMode = modeKey;
+  }
+
   sound.init();
   sound.playClick();
 
+  const changed = modeKey !== currentModeKey;
   currentModeKey = modeKey;
   activeMode = MODES[modeKey].instance;
   renderModeMeta(modeKey);
 
-  if (running) {
+  if (running && changed) {
+    lastVideoTime = -1;
     renderer.clear(stage.clientWidth, stage.clientHeight);
     activeMode.init(stage.clientWidth, stage.clientHeight);
   }
@@ -251,6 +278,16 @@ function switchMode(modeKey) {
 
 modeNav.addEventListener('click', (e) => {
   const btn = e.target.closest('.mode-tab');
+  if (!btn || !btn.dataset.group) return;
+  if (btn.dataset.group === 'goldpan') {
+    switchMode('goldpan');
+  } else {
+    switchMode(lastGoldBagSubMode);
+  }
+});
+
+bagSubNav.addEventListener('click', (e) => {
+  const btn = e.target.closest('.sub-mode-tab');
   if (btn && btn.dataset.mode) {
     switchMode(btn.dataset.mode);
   }
