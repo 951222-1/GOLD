@@ -112,7 +112,7 @@ export class GoldBagMode extends BaseMode {
   }
 
   getStageTarget(stageNum) {
-    const targets = [10000, 16000, 22000, 28000, 35000];
+    const targets = [22000, 32000, 45000, 60000, 80000];
     return targets[Math.min(targets.length - 1, Math.max(0, stageNum - 1))];
   }
 
@@ -209,12 +209,16 @@ export class GoldBagMode extends BaseMode {
     let junkChance = 0.38;
     let speedMult = 1.0;
 
+    // 關卡模式專屬難度曲線 (第 1 關就有節奏，1~5 關明顯階梯加速)
     if (this.variant === 'timed') {
       junkChance = this.isFever ? 0.28 : 0.36;
       speedMult = this.isFever ? 1.28 : 1.06;
     } else if (this.variant === 'stages') {
-      junkChance = Math.min(0.48, 0.28 + (this.stage - 1) * 0.06);
-      speedMult = Math.min(1.55, 0.92 + (this.stage - 1) * 0.13);
+      const stageJunk = [0.38, 0.44, 0.48, 0.52, 0.55];
+      const stageSpeed = [1.14, 1.30, 1.48, 1.64, 1.80];
+      const idx = Math.min(4, Math.max(0, this.stage - 1));
+      junkChance = stageJunk[idx];
+      speedMult = stageSpeed[idx];
     }
 
     const isJunk = forceJunk !== null ? forceJunk : Math.random() < junkChance;
@@ -225,6 +229,22 @@ export class GoldBagMode extends BaseMode {
       // 黃金狂熱時間高價寶物機率大幅提升！
       const highTier = TREASURE_TYPES.slice(2); // 狗頭金、紅寶石、琥珀
       cfg = highTier[Math.floor(Math.random() * highTier.length)];
+    } else if (this.variant === 'stages') {
+      // 關卡模式依階段控制寶物稀缺度，避免第 1~2 關一顆琥珀直接秒過
+      const r = Math.random();
+      if (this.stage <= 2) {
+        if (r < 0.22) cfg = TREASURE_TYPES[0];      // 金沙 800
+        else if (r < 0.56) cfg = TREASURE_TYPES[1]; // 古金幣 2500
+        else if (r < 0.86) cfg = TREASURE_TYPES[2]; // 狗頭金 6500
+        else if (r < 0.96) cfg = TREASURE_TYPES[3]; // 紅寶石 12000
+        else cfg = TREASURE_TYPES[4];               // 琥珀 20000
+      } else {
+        if (r < 0.10) cfg = TREASURE_TYPES[0];
+        else if (r < 0.30) cfg = TREASURE_TYPES[1];
+        else if (r < 0.60) cfg = TREASURE_TYPES[2];
+        else if (r < 0.84) cfg = TREASURE_TYPES[3];
+        else cfg = TREASURE_TYPES[4];
+      }
     } else {
       cfg = TREASURE_TYPES[Math.floor(Math.random() * TREASURE_TYPES.length)];
     }
@@ -360,14 +380,27 @@ export class GoldBagMode extends BaseMode {
       } else {
         this.stageRemainingSec = Math.max(0, this.stageRemainingSec - dt);
         if (this.stageRemainingSec <= 0) {
-          this.completeCurrentStage(width, height, now, false);
+          if (this.stageEarnings >= this.stageTarget) {
+            this.completeCurrentStage(width, height, now, true);
+          } else {
+            // 30 秒結束未達目標金額 -> 挑戰失敗！
+            this.isGameOver = true;
+            this.fallingItems = [];
+            this.pendingDoubleSpawn = null;
+            sound.playJunk();
+            this.promptText = `⏱️ 時間到！第 ${this.stage} 關還差 $${(this.stageTarget - this.stageEarnings).toLocaleString()}，再試一次！`;
+          }
         }
       }
     }
 
     // 2. 定時生成掉落寶物／雜物
     if (!isPausedForOverlay) {
-      const maxSimultaneous = (this.variant === 'timed' && this.isFever) || (this.variant === 'stages' && this.stage >= 2) ? 3 : 2;
+      const maxSimultaneous =
+        (this.variant === 'timed' && this.isFever) ||
+        (this.variant === 'stages' && this.stage >= 2)
+          ? (this.variant === 'stages' && this.stage >= 4 ? 4 : 3)
+          : 2;
       const activeFalling = this.fallingItems.filter((it) => !it.bounced && !it.enteringBag).length;
 
       // 處理關卡模式的「一真一假」雙連落第二顆
@@ -375,15 +408,20 @@ export class GoldBagMode extends BaseMode {
         this.spawnItem(width, height, this.pendingDoubleSpawn.isJunk);
         this.pendingDoubleSpawn = null;
       } else if (now >= this.nextSpawnTime && activeFalling < maxSimultaneous) {
-        // 第 2 關起有 30% 機率觸發「一真一假」雙連落
-        if (this.variant === 'stages' && this.stage >= 2 && Math.random() < 0.30) {
+        const doubleChance = this.variant === 'stages'
+          ? [0.15, 0.35, 0.45, 0.55, 0.65][Math.min(4, this.stage - 1)]
+          : 0;
+
+        if (this.variant === 'stages' && Math.random() < doubleChance) {
           const firstIsJunk = Math.random() < 0.5;
           this.spawnItem(width, height, firstIsJunk);
+          const pairGap = Math.max(400, 580 - (this.stage - 1) * 40);
           this.pendingDoubleSpawn = {
-            time: now + 620,
+            time: now + pairGap,
             isJunk: !firstIsJunk,
           };
-          this.nextSpawnTime = now + Math.max(1250, 1900 - (this.stage - 1) * 140);
+          const stageNextGap = [1250, 1080, 940, 820, 720][Math.min(4, this.stage - 1)];
+          this.nextSpawnTime = now + stageNextGap;
         } else {
           this.spawnItem(width, height);
           let minGap = 1650;
@@ -392,8 +430,8 @@ export class GoldBagMode extends BaseMode {
             minGap = this.isFever ? 920 : 1320;
             randGap = this.isFever ? 380 : 480;
           } else if (this.variant === 'stages') {
-            minGap = Math.max(980, 1680 - (this.stage - 1) * 150);
-            randGap = 450;
+            minGap = [1180, 1000, 860, 740, 640][Math.min(4, this.stage - 1)];
+            randGap = [340, 300, 260, 220, 200][Math.min(4, this.stage - 1)];
           }
           this.nextSpawnTime = now + minGap + Math.random() * randGap;
         }
