@@ -46,6 +46,7 @@ export class GoldBagMode extends BaseMode {
     this.bagBounce = 0; // 接到寶物 Q 彈
     this.bagShake = 0; // 誤接雜物晃動
     this.shieldFlash = 0; // 關袋彈飛閃光
+    this.morphPop = 0; // 開合瞬間彈性張力 (-1 關袋收緊 / +1 開袋撐開)
 
     // 掉落物、彈飛物、粒子與浮動提示
     this.fallingItems = [];
@@ -234,36 +235,45 @@ export class GoldBagMode extends BaseMode {
     const ctx = renderer.ctx;
     const now = performance.now();
 
-    // 1. 偵測雙手開合距離 (含防抖動遲滯區間)
+    // 1. 偵測雙手開合距離 (含防抖動遲滯區間 + 即時微幅跟隨感)
     const { left, right } = this.getHands(handResult, width, height);
     if (left && right) {
       this.hasTwoHands = true;
       const dist = Math.hypot(right.x - left.x, (right.y - left.y) * 0.35);
       const rawRatio = dist / Math.max(1, width);
-      this.spreadRatio += (rawRatio - this.spreadRatio) * 0.35;
+      this.spreadRatio += (rawRatio - this.spreadRatio) * 0.4;
 
       const prevOpen = this.isBagOpen;
-      if (this.isBagOpen && this.spreadRatio < 0.21) {
+      if (this.isBagOpen && this.spreadRatio < 0.25) {
         this.isBagOpen = false;
-      } else if (!this.isBagOpen && this.spreadRatio > 0.27) {
+      } else if (!this.isBagOpen && this.spreadRatio > 0.31) {
         this.isBagOpen = true;
       }
 
       if (prevOpen !== this.isBagOpen) {
+        this.morphPop = this.isBagOpen ? 1.0 : -1.0;
         sound.playClick();
       }
     } else {
       this.hasTwoHands = false;
     }
 
-    // 平滑開合動畫值
-    const targetAnim = this.isBagOpen ? 1.0 : 0.0;
-    this.openAnim += (targetAnim - this.openAnim) * 0.24;
+    // 平滑開合動畫值 (結合雙手距離微幅預覽，讓雙手一動袋子就有呼吸感！)
+    let targetAnim = this.isBagOpen ? 1.0 : 0.0;
+    if (this.hasTwoHands) {
+      // 在 0.16 ~ 0.40 之間連續映射，開合過渡更絲滑有感
+      const continuous = Math.max(0, Math.min(1, (this.spreadRatio - 0.16) / 0.24));
+      targetAnim = this.isBagOpen
+        ? Math.max(0.65, continuous)
+        : Math.min(0.35, continuous);
+    }
+    this.openAnim += (targetAnim - this.openAnim) * 0.22;
 
     // 彈性衰減
     this.bagBounce *= 0.84;
     this.bagShake *= 0.85;
     this.shieldFlash *= 0.86;
+    this.morphPop *= 0.82;
 
     // 2. 定時生成掉落寶物／雜物 (畫面上最多同時 2 個未彈飛物品，維持清爽不眼花)
     const activeFalling = this.fallingItems.filter((it) => !it.bounced).length;
@@ -455,39 +465,84 @@ export class GoldBagMode extends BaseMode {
       this.drawFallingItem(ctx, item, itemSize);
     }
 
-    // 4. 繪製下方中央麻布袋 (支援 Q 彈與搖晃回饋)
-    const bagImg = getAsset(this.isBagOpen ? 'burlap_bag_open.png' : 'burlap_bag_closed.png');
+    // 4. 繪製下方中央麻布袋 (對齊袋底 + 連續寬窄變形 + 雙圖平滑開合漸變動畫)
+    const openImg = getAsset('burlap_bag_open.png');
+    const closedImg = getAsset('burlap_bag_closed.png');
     const shakeOffsetX = Math.sin(now * 0.05) * 14 * this.bagShake;
-    const scaleX = 1 + this.bagBounce * 0.12;
-    const scaleY = 1 - this.bagBounce * 0.09;
+
+    // 隨 openAnim (0~1) 產生明顯的寬窄撐開／束緊拉高變形 + 切換瞬間彈力過衝
+    const openT = Math.max(0, Math.min(1, this.openAnim));
+    const popElasticX = this.morphPop * 0.14;
+    const popElasticY = -this.morphPop * 0.10;
+    const scaleX = (0.86 + openT * 0.20) + this.bagBounce * 0.12 + popElasticX;
+    const scaleY = (1.08 - openT * 0.12) - this.bagBounce * 0.09 + popElasticY;
+
+    const bagBottomY = bagY + bagH * 0.5;
 
     ctx.save();
-    ctx.translate(bagX + shakeOffsetX, bagY);
+    // 以袋子底部中心為基準點縮放，讓袋底穩穩貼地、上半部袋口自然張合！
+    ctx.translate(bagX + shakeOffsetX, bagBottomY);
     ctx.scale(scaleX, scaleY);
 
     // 袋口光環提示 (打開＝暖金接寶光暈，關閉＝淡藍防護光暈)
-    const auraGrad = ctx.createRadialGradient(0, -bagH * 0.1, 20, 0, -bagH * 0.1, bagW * 0.72);
+    const auraGrad = ctx.createRadialGradient(0, -bagH * 0.6, 20, 0, -bagH * 0.6, bagW * 0.75);
     if (this.isBagOpen) {
-      auraGrad.addColorStop(0, 'rgba(250, 204, 21, 0.28)');
+      auraGrad.addColorStop(0, `rgba(250, 204, 21, ${0.22 + openT * 0.16})`);
       auraGrad.addColorStop(1, 'rgba(250, 204, 21, 0)');
     } else {
-      auraGrad.addColorStop(0, `rgba(56, 189, 248, ${0.28 + this.shieldFlash * 0.45})`);
+      auraGrad.addColorStop(0, `rgba(56, 189, 248, ${0.26 + this.shieldFlash * 0.45})`);
       auraGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
     }
     ctx.fillStyle = auraGrad;
     ctx.beginPath();
-    ctx.arc(0, -bagH * 0.1, bagW * 0.72, 0, Math.PI * 2);
+    ctx.arc(0, -bagH * 0.6, bagW * 0.75, 0, Math.PI * 2);
     ctx.fill();
 
-    if (bagImg && bagImg.complete && bagImg.naturalWidth > 0) {
-      const drawW = bagH * (bagImg.naturalWidth / bagImg.naturalHeight);
-      ctx.drawImage(bagImg, -drawW / 2, -bagH / 2, drawW, bagH);
-    } else {
-      // 後備繪圖
+    // 雙圖平滑交叉淡入淡出 (Cross-fade Morph)
+    const hasOpen = openImg && openImg.complete && openImg.naturalWidth > 0;
+    const hasClosed = closedImg && closedImg.complete && closedImg.naturalWidth > 0;
+
+    if (hasClosed && openT < 0.98) {
+      ctx.save();
+      ctx.globalAlpha = 1 - openT;
+      const drawW = bagH * (closedImg.naturalWidth / closedImg.naturalHeight);
+      ctx.drawImage(closedImg, -drawW / 2, -bagH, drawW, bagH);
+      ctx.restore();
+    }
+
+    if (hasOpen && openT > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = openT;
+      const drawW = bagH * (openImg.naturalWidth / openImg.naturalHeight);
+      ctx.drawImage(openImg, -drawW / 2, -bagH, drawW, bagH);
+      ctx.restore();
+    }
+
+    if (!hasOpen && !hasClosed) {
       ctx.beginPath();
-      ctx.ellipse(0, 0, bagW * 0.45, bagH * 0.45, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -bagH / 2, bagW * 0.45, bagH * 0.45, 0, 0, Math.PI * 2);
       ctx.fillStyle = '#b4834b';
       ctx.fill();
+    }
+
+    // 開合瞬間的袋口動態速度線 (讓開合動畫更有視覺張力)
+    if (Math.abs(this.morphPop) > 0.08) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.85, Math.abs(this.morphPop));
+      ctx.strokeStyle = this.morphPop > 0 ? '#fde047' : '#7dd3fc';
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = 'round';
+      const arcY = -bagH * 0.76;
+      const arcSpread = bagW * (0.42 + (1 - Math.abs(this.morphPop)) * 0.18);
+      // 左側弧線
+      ctx.beginPath();
+      ctx.arc(-arcSpread, arcY, 16, Math.PI * 0.7, Math.PI * 1.3);
+      ctx.stroke();
+      // 右側弧線
+      ctx.beginPath();
+      ctx.arc(arcSpread, arcY, 16, -Math.PI * 0.3, Math.PI * 0.3);
+      ctx.stroke();
+      ctx.restore();
     }
     ctx.restore();
 
@@ -519,8 +574,24 @@ export class GoldBagMode extends BaseMode {
       ctx.restore();
     }
 
-    // 7. 繪製雙手臂握住麻布袋兩側
-    this.drawHandsOnBag(ctx, width, height, bagX + shakeOffsetX, bagY, bagW, bagH);
+    // 7. 繪製麻布袋正下方「雙手開合感應條」(不畫手部圖片避免遮擋畫面)
+    ctx.save();
+    const barW = 160;
+    const barH = 10;
+    const barX = bagX - barW / 2;
+    const barY = Math.min(height - 18, bagBottomY + 12);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, barH, 5);
+    ctx.fill();
+
+    // 依開合程度由中心往兩側展開
+    const fillW = Math.max(14, barW * openT);
+    ctx.fillStyle = this.isBagOpen ? '#4ade80' : '#38bdf8';
+    ctx.beginPath();
+    ctx.roundRect(bagX - fillW / 2, barY, fillW, barH, 5);
+    ctx.fill();
+    ctx.restore();
 
     // 8. 繪製浮動得分／擋掉提示
     for (const pop of this.popups) {
