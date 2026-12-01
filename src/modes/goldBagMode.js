@@ -32,9 +32,18 @@ const JUNK_TYPES = [
   { id: 'fish_bone', name: '深山魚骨頭', imageName: 'fish_bone.png', icon: '🦴', value: 0, weight: 5, color: '#e2e8f0', isJunk: true, scale: 1.05 },
 ];
 
+const VARIANT_META = {
+  endless: { id: 'goldbag', title: '麻布袋・無盡舒壓' },
+  timed: { id: 'goldbag-timed', title: '麻布袋・60秒衝刺' },
+  stages: { id: 'goldbag-stages', title: '麻布袋・關卡漸進' },
+};
+
 export class GoldBagMode extends BaseMode {
-  constructor() {
-    super('goldbag', '麻布袋接沙金', { needPose: false, needHand: true });
+  constructor(variant = 'endless') {
+    const meta = VARIANT_META[variant] || VARIANT_META.endless;
+    super(meta.id, meta.title, { needPose: false, needHand: true });
+
+    this.variant = variant; // 'endless' | 'timed' | 'stages'
 
     // 袋口開合狀態 (預設打開)
     this.isBagOpen = true;
@@ -48,20 +57,37 @@ export class GoldBagMode extends BaseMode {
     this.shieldFlash = 0; // 關袋彈飛閃光
     this.morphPop = 0; // 開合瞬間彈性張力 (-1 關袋收緊 / +1 開袋撐開)
 
-    // 掉落物、彈飛物、粒子與浮動提示
+    // 掉落物、粒子與浮動提示
     this.fallingItems = [];
     this.sparkles = [];
     this.impactRings = [];
     this.popups = [];
     this.nextSpawnTime = 0;
+    this.pendingDoubleSpawn = null;
 
-    // 無盡模式累積統計
+    // 通用累積統計
     this.totalEarnings = 0;
     this.caughtTreasures = 0;
     this.blockedJunk = 0;
     this.caughtJunk = 0;
     this.combo = 0;
     this.bestCombo = 0;
+
+    // 60秒限時衝刺狀態
+    this.timeLimitSec = 60;
+    this.remainingSec = 60;
+    this.lastFrameTime = 0;
+    this.isFever = false;
+    this.isFinished = false;
+
+    // 關卡漸進狀態
+    this.stage = 1;
+    this.stageEarnings = 0;
+    this.stageTarget = 12000;
+    this.lives = 3;
+    this.maxLives = 3;
+    this.stageClearUntil = 0;
+    this.isGameOver = false;
 
     this.promptText = '🙌 雙手張開＝打開麻布袋接寶，雙手併攏＝關起袋口彈開雜物！';
 
@@ -80,12 +106,37 @@ export class GoldBagMode extends BaseMode {
     list.forEach(getAsset);
   }
 
+  getStageTarget(stageNum) {
+    if (stageNum === 1) return 12000;
+    if (stageNum === 2) return 25000;
+    if (stageNum === 3) return 40000;
+    return 40000 + (stageNum - 3) * 18000;
+  }
+
+  getComboMultiplier() {
+    if (this.variant !== 'timed') return 1;
+    if (this.combo >= 10) return 3;
+    if (this.combo >= 6) return 2;
+    if (this.combo >= 3) return 1.5;
+    return 1;
+  }
+
+  getTimedRankTitle() {
+    if (this.totalEarnings >= 120000) return '👑 傳奇淘金王';
+    if (this.totalEarnings >= 70000) return '💎 黃金大亨';
+    if (this.totalEarnings >= 35000) return '🪙 熟練淘金客';
+    return '🎒 淘金探險家';
+  }
+
   init(width, height) {
     this.reset();
-    this.nextSpawnTime = performance.now() + 900;
+    const now = performance.now();
+    this.lastFrameTime = now;
+    this.nextSpawnTime = now + 900;
   }
 
   reset() {
+    const now = performance.now();
     this.count = 0;
     this.totalEarnings = 0;
     this.caughtTreasures = 0;
@@ -98,12 +149,35 @@ export class GoldBagMode extends BaseMode {
     this.bagBounce = 0;
     this.bagShake = 0;
     this.shieldFlash = 0;
+    this.morphPop = 0;
     this.fallingItems = [];
     this.sparkles = [];
     this.impactRings = [];
     this.popups = [];
-    this.nextSpawnTime = performance.now() + 900;
-    this.promptText = '🙌 雙手張開＝打開麻布袋接寶，雙手併攏＝關起袋口彈開雜物！';
+    this.pendingDoubleSpawn = null;
+    this.lastFrameTime = now;
+    this.nextSpawnTime = now + 900;
+
+    // 限時衝刺重置
+    this.remainingSec = this.timeLimitSec;
+    this.isFever = false;
+    this.isFinished = false;
+
+    // 關卡漸進重置
+    this.stage = 1;
+    this.stageEarnings = 0;
+    this.stageTarget = this.getStageTarget(1);
+    this.lives = this.maxLives;
+    this.stageClearUntil = 0;
+    this.isGameOver = false;
+
+    if (this.variant === 'timed') {
+      this.promptText = '⏱️ 60秒限時開跑！張開接寶、併攏彈開雜物，衝刺最高財富！';
+    } else if (this.variant === 'stages') {
+      this.promptText = `🏆 第 1 關目標 $${this.stageTarget.toLocaleString()}！小心別把雜物裝進袋子！`;
+    } else {
+      this.promptText = '🙌 雙手張開＝打開麻布袋接寶，雙手併攏＝關起袋口彈開雜物！';
+    }
   }
 
   // 取得左右手掌心位置
@@ -126,25 +200,43 @@ export class GoldBagMode extends BaseMode {
   }
 
   // 生成一個從上方落向麻布袋的寶物或雜物
-  spawnItem(width, height) {
-    // 62% 貴重寶物，38% 趣味雜物
-    const isJunk = Math.random() < 0.38;
-    const pool = isJunk ? JUNK_TYPES : TREASURE_TYPES;
-    const cfg = pool[Math.floor(Math.random() * pool.length)];
+  spawnItem(width, height, forceJunk = null) {
+    let junkChance = 0.38;
+    let speedMult = 1.0;
 
-    // 固定落在畫面中央麻布袋正上方（微幅隨機偏移增加自然感）
+    if (this.variant === 'timed') {
+      junkChance = this.isFever ? 0.28 : 0.36;
+      speedMult = this.isFever ? 1.28 : 1.06;
+    } else if (this.variant === 'stages') {
+      junkChance = Math.min(0.48, 0.28 + (this.stage - 1) * 0.06);
+      speedMult = Math.min(1.55, 0.92 + (this.stage - 1) * 0.13);
+    }
+
+    const isJunk = forceJunk !== null ? forceJunk : Math.random() < junkChance;
+    let cfg;
+    if (isJunk) {
+      cfg = JUNK_TYPES[Math.floor(Math.random() * JUNK_TYPES.length)];
+    } else if (this.variant === 'timed' && this.isFever && Math.random() < 0.65) {
+      // 黃金狂熱時間高價寶物機率大幅提升！
+      const highTier = TREASURE_TYPES.slice(2); // 狗頭金、紅寶石、琥珀
+      cfg = highTier[Math.floor(Math.random() * highTier.length)];
+    } else {
+      cfg = TREASURE_TYPES[Math.floor(Math.random() * TREASURE_TYPES.length)];
+    }
+
     const xOffset = (Math.random() - 0.5) * Math.min(72, width * 0.08);
-    const baseSpeed = Math.max(2.6, height * 0.0052);
+    const baseSpeed = Math.max(2.6, height * 0.0052) * speedMult;
 
     this.fallingItems.push({
       ...cfg,
       x: width * 0.5 + xOffset,
       y: -55,
       vx: (Math.random() - 0.5) * 0.35,
-      vy: baseSpeed * (0.9 + Math.random() * 0.25),
+      vy: baseSpeed * (0.9 + Math.random() * 0.22),
       rotation: (Math.random() - 0.5) * 0.5,
       rotSpeed: (Math.random() - 0.5) * 0.035,
       bounced: false,
+      enteringBag: false,
       alpha: 1,
     });
   }
@@ -166,73 +258,27 @@ export class GoldBagMode extends BaseMode {
     }
   }
 
-  // 繪製第一人稱雙臂抓著麻布袋兩側 (隨開合流暢張開與收攏)
-  drawHandsOnBag(ctx, width, height, bagX, bagY, bagW, bagH) {
-    const handL = getAsset('fp_hand_left.png');
-    const handR = getAsset('fp_hand_right.png');
-
-    // 袋口兩側抓取點：打開時寬闊、關閉時往中央束口收緊
-    const gripOffsetX = bagW * (0.16 + this.openAnim * 0.27);
-    const gripY = bagY - bagH * (0.16 + this.openAnim * 0.05);
-
-    // 左手臂
-    if (handL && handL.complete && handL.naturalWidth > 0) {
-      try {
-        const gripLx = bagX - gripOffsetX;
-        const gripLy = gripY;
-        const anchorLx = width * 0.04;
-        const anchorLy = height + 45;
-
-        const distL = Math.hypot(gripLx - anchorLx, gripLy - anchorLy);
-        const angleL = Math.atan2(gripLy - anchorLy, gripLx - anchorLx);
-
-        const srcDistL = Math.hypot(200, -290);
-        const srcAngleL = Math.atan2(-290, 200);
-        const scaleL = Math.max(0.25, Math.min(1.35, distL / srcDistL));
-        const rotL = angleL - srcAngleL;
-
-        ctx.save();
-        ctx.translate(gripLx, gripLy);
-        ctx.rotate(rotL);
-        ctx.scale(scaleL, scaleL);
-        ctx.drawImage(handL, -270, -70);
-        ctx.restore();
-      } catch (errL) {
-        console.warn('GoldBagMode left hand render error:', errL);
-      }
-    }
-
-    // 右手臂
-    if (handR && handR.complete && handR.naturalWidth > 0) {
-      try {
-        const gripRx = bagX + gripOffsetX;
-        const gripRy = gripY;
-        const anchorRx = width * 0.96;
-        const anchorRy = height + 45;
-
-        const distR = Math.hypot(gripRx - anchorRx, gripRy - anchorRy);
-        const angleR = Math.atan2(gripRy - anchorRy, gripRx - anchorRx);
-
-        const srcDistR = Math.hypot(-195, -290);
-        const srcAngleR = Math.atan2(-290, -195);
-        const scaleR = Math.max(0.25, Math.min(1.35, distR / srcDistR));
-        const rotR = angleR - srcAngleR;
-
-        ctx.save();
-        ctx.translate(gripRx, gripRy);
-        ctx.rotate(rotR);
-        ctx.scale(scaleR, scaleR);
-        ctx.drawImage(handR, -55, -70);
-        ctx.restore();
-      } catch (errR) {
-        console.warn('GoldBagMode right hand render error:', errR);
-      }
+  // 慶祝滿天星雨
+  emitCelebration(width, height) {
+    const colors = ['#facc15', '#fbbf24', '#38bdf8', '#f43f5e', '#4ade80'];
+    for (let i = 0; i < 45; i++) {
+      this.sparkles.push({
+        x: width * (0.2 + Math.random() * 0.6),
+        y: height * (0.25 + Math.random() * 0.35),
+        vx: (Math.random() - 0.5) * 8,
+        vy: -3 - Math.random() * 6,
+        size: 4 + Math.random() * 5,
+        color: colors[i % colors.length],
+        alpha: 1,
+      });
     }
   }
 
   update({ handResult }, renderer, width, height) {
     const ctx = renderer.ctx;
     const now = performance.now();
+    const dt = this.lastFrameTime ? Math.min(0.1, (now - this.lastFrameTime) / 1000) : 0.016;
+    this.lastFrameTime = now;
 
     // 1. 偵測雙手開合距離 (含防抖動遲滯區間 + 即時微幅跟隨感)
     const { left, right } = this.getHands(handResult, width, height);
@@ -257,10 +303,9 @@ export class GoldBagMode extends BaseMode {
       this.hasTwoHands = false;
     }
 
-    // 平滑開合動畫值 (結合雙手距離微幅預覽，讓雙手一動袋子就有呼吸感！)
+    // 平滑開合動畫值
     let targetAnim = this.isBagOpen ? 1.0 : 0.0;
     if (this.hasTwoHands) {
-      // 在 0.16 ~ 0.40 之間連續映射，開合過渡更絲滑有感
       const continuous = Math.max(0, Math.min(1, (this.spreadRatio - 0.16) / 0.24));
       targetAnim = this.isBagOpen
         ? Math.max(0.65, continuous)
@@ -274,11 +319,69 @@ export class GoldBagMode extends BaseMode {
     this.shieldFlash *= 0.86;
     this.morphPop *= 0.82;
 
-    // 2. 定時生成掉落寶物／雜物 (畫面上最多同時 2 個未進袋／未彈飛物品，維持清爽不眼花)
-    const activeFalling = this.fallingItems.filter((it) => !it.bounced && !it.enteringBag).length;
-    if (now >= this.nextSpawnTime && activeFalling < 2) {
-      this.spawnItem(width, height);
-      this.nextSpawnTime = now + 1650 + Math.random() * 650;
+    // 1B. 玩法專屬計時／過關狀態更新
+    const isPausedForOverlay = this.isFinished || this.isGameOver || (now < this.stageClearUntil);
+
+    if (this.variant === 'timed' && !this.isFinished) {
+      this.remainingSec = Math.max(0, this.remainingSec - dt);
+      if (this.remainingSec <= 15 && !this.isFever && this.remainingSec > 0) {
+        this.isFever = true;
+        sound.playSparkle();
+        this.promptText = '🔥 最後 15 秒！黃金狂熱時間，高價大寶物加倍落下！';
+      }
+      if (this.remainingSec <= 0) {
+        this.isFinished = true;
+        this.fallingItems = [];
+        sound.playVictoryApplause();
+        this.emitCelebration(width, height);
+        this.promptText = '🎉 60 秒衝刺結束！點擊下方「重設計數/分數」再挑戰一次！';
+      }
+    }
+
+    // 關卡過關短暫慶祝完畢 -> 自動進入下一關
+    if (this.variant === 'stages' && this.stageClearUntil > 0 && now >= this.stageClearUntil) {
+      this.stageClearUntil = 0;
+      this.stage += 1;
+      this.stageEarnings = 0;
+      this.stageTarget = this.getStageTarget(this.stage);
+      this.lives = this.maxLives;
+      this.nextSpawnTime = now + 750;
+      this.promptText = `🏆 第 ${this.stage} 關開始！目標 $${this.stageTarget.toLocaleString()}，節奏加快囉！`;
+    }
+
+    // 2. 定時生成掉落寶物／雜物
+    if (!isPausedForOverlay) {
+      const maxSimultaneous = (this.variant === 'timed' && this.isFever) || (this.variant === 'stages' && this.stage >= 2) ? 3 : 2;
+      const activeFalling = this.fallingItems.filter((it) => !it.bounced && !it.enteringBag).length;
+
+      // 處理關卡模式的「一真一假」雙連落第二顆
+      if (this.pendingDoubleSpawn && now >= this.pendingDoubleSpawn.time) {
+        this.spawnItem(width, height, this.pendingDoubleSpawn.isJunk);
+        this.pendingDoubleSpawn = null;
+      } else if (now >= this.nextSpawnTime && activeFalling < maxSimultaneous) {
+        // 第 2 關起有 30% 機率觸發「一真一假」雙連落
+        if (this.variant === 'stages' && this.stage >= 2 && Math.random() < 0.30) {
+          const firstIsJunk = Math.random() < 0.5;
+          this.spawnItem(width, height, firstIsJunk);
+          this.pendingDoubleSpawn = {
+            time: now + 620,
+            isJunk: !firstIsJunk,
+          };
+          this.nextSpawnTime = now + Math.max(1250, 1900 - (this.stage - 1) * 140);
+        } else {
+          this.spawnItem(width, height);
+          let minGap = 1650;
+          let randGap = 650;
+          if (this.variant === 'timed') {
+            minGap = this.isFever ? 920 : 1320;
+            randGap = this.isFever ? 380 : 480;
+          } else if (this.variant === 'stages') {
+            minGap = Math.max(980, 1680 - (this.stage - 1) * 150);
+            randGap = 450;
+          }
+          this.nextSpawnTime = now + minGap + Math.random() * randGap;
+        }
+      }
     }
 
     // 計算麻布袋尺寸與袋口碰撞高度
@@ -286,7 +389,6 @@ export class GoldBagMode extends BaseMode {
     const bagW = bagH * (this.isBagOpen ? 0.95 : 0.79);
     const bagX = width * 0.5;
     const bagY = height * 0.75;
-    // 打開時袋口前緣約在袋頂下方 28% 處
     const mouthY = bagY - bagH * 0.24;
 
     // 3. 更新掉落、掉入袋中與彈飛物理
@@ -297,7 +399,6 @@ export class GoldBagMode extends BaseMode {
       item.rotation += item.rotSpeed;
 
       if (item.enteringBag) {
-        // 正在掉進麻布袋肚子裡！往袋心收攏、微縮小並沉入前袋身後方
         item.vx = (bagX - item.x) * 0.14;
         item.vy += 0.35;
         item.enterScale = Math.max(0.65, (item.enterScale || 1) * 0.965);
@@ -311,7 +412,6 @@ export class GoldBagMode extends BaseMode {
       }
 
       if (item.bounced) {
-        // 彈飛後受重力劃出拋物線飛出畫面
         item.vy += 0.48;
         item.alpha -= 0.016;
         if (item.y > height + 120 || item.x < -120 || item.x > width + 120 || item.alpha <= 0) {
@@ -329,26 +429,43 @@ export class GoldBagMode extends BaseMode {
           item.vy = Math.max(item.vy, 5.2);
 
           if (!item.isJunk) {
-            this.totalEarnings += item.value;
-            this.caughtTreasures += 1;
-            this.count = this.caughtTreasures;
             this.combo += 1;
             if (this.combo > this.bestCombo) this.bestCombo = this.combo;
+
+            const mult = this.getComboMultiplier();
+            const earned = Math.round(item.value * mult);
+            this.totalEarnings += earned;
+            this.caughtTreasures += 1;
+            this.count = this.caughtTreasures;
 
             this.bagBounce = 1.0;
             sound.playCoinClink();
             this.emitSparkles(bagX, mouthY, item.color, 16);
 
+            const multTag = mult > 1 ? ` (${mult}x!)` : '';
             const comboTag = this.combo >= 3 ? ` 🔥x${this.combo}` : '';
             this.popups.push({
               x: bagX,
               y: mouthY - 36,
-              text: `${item.icon} ${item.name} +$${item.value.toLocaleString()}${comboTag}`,
+              text: `${item.icon} ${item.name} +$${earned.toLocaleString()}${multTag}${comboTag}`,
               color: item.color,
               alpha: 1.0,
               imageName: null,
             });
             this.promptText = `✨ 漂亮接住 ${item.name}！繼續保持！`;
+
+            // 關卡模式過關判定
+            if (this.variant === 'stages' && !this.isGameOver && now >= this.stageClearUntil) {
+              this.stageEarnings += earned;
+              if (this.stageEarnings >= this.stageTarget) {
+                this.stageClearUntil = now + 2800;
+                this.fallingItems = [];
+                this.pendingDoubleSpawn = null;
+                sound.playVictoryApplause();
+                this.emitCelebration(width, height);
+                this.promptText = `🎉 太棒了！第 ${this.stage} 關達標過關！準備進入第 ${this.stage + 1} 關！`;
+              }
+            }
           } else {
             // 誤接雜物
             this.caughtJunk += 1;
@@ -356,15 +473,35 @@ export class GoldBagMode extends BaseMode {
             this.bagShake = 1.0;
             sound.playJunk();
 
-            this.popups.push({
-              x: bagX,
-              y: mouthY - 36,
-              text: `${item.icon} 裝到 ${item.name} 了！下次關袋擋掉～`,
-              color: '#f87171',
-              alpha: 1.0,
-              imageName: null,
-            });
-            this.promptText = `😅 哎呀！${item.name} 掉進袋子了，看到雜物記得雙手併攏關袋喔！`;
+            if (this.variant === 'stages' && !this.isGameOver) {
+              this.lives = Math.max(0, this.lives - 1);
+              this.popups.push({
+                x: bagX,
+                y: mouthY - 36,
+                text: `${item.icon} 裝到 ${item.name}！💔 -1 愛心`,
+                color: '#f87171',
+                alpha: 1.0,
+                imageName: null,
+              });
+              if (this.lives <= 0) {
+                this.isGameOver = true;
+                this.fallingItems = [];
+                this.pendingDoubleSpawn = null;
+                this.promptText = `💔 愛心用完了！最終闖到第 ${this.stage} 關，按「重設計數/分數」再戰！`;
+              } else {
+                this.promptText = `😅 小心！剩餘 ${this.lives} 顆愛心，看到雜物記得併攏雙手關袋喔！`;
+              }
+            } else {
+              this.popups.push({
+                x: bagX,
+                y: mouthY - 36,
+                text: `${item.icon} 裝到 ${item.name} 了！下次關袋擋掉～`,
+                color: '#f87171',
+                alpha: 1.0,
+                imageName: null,
+              });
+              this.promptText = `😅 哎呀！${item.name} 掉進袋子了，看到雜物記得雙手併攏關袋喔！`;
+            }
           }
         } else {
           // 🛡️ 袋口關閉 -> 物理彈飛出去！
@@ -424,7 +561,7 @@ export class GoldBagMode extends BaseMode {
       s.x += s.vx;
       s.y += s.vy;
       s.vy += 0.12;
-      s.alpha -= 0.028;
+      s.alpha -= 0.024;
       if (s.alpha <= 0) this.sparkles.splice(i, 1);
     }
 
@@ -461,15 +598,15 @@ export class GoldBagMode extends BaseMode {
       ctx.fillRect(0, 0, width, height);
     }
 
-    // 輕微柔暗遮罩讓上方掉落寶物更醒目
-    ctx.fillStyle = 'rgba(7, 17, 31, 0.14)';
+    // 輕微柔暗遮罩 (Fever Time 加上暖金氛圍光暈)
+    ctx.fillStyle = this.isFever && !this.isFinished ? 'rgba(120, 53, 15, 0.22)' : 'rgba(7, 17, 31, 0.14)';
     ctx.fillRect(0, 0, width, height);
 
-    // 2. 繪製落點輔助微光線 (讓玩家清楚知道掉落軌道)
+    // 2. 繪製落點輔助微光線
     ctx.save();
     const laneGrad = ctx.createLinearGradient(0, 0, 0, mouthY);
     laneGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-    laneGrad.addColorStop(0.5, this.isBagOpen ? 'rgba(250, 204, 21, 0.10)' : 'rgba(56, 189, 248, 0.10)');
+    laneGrad.addColorStop(0.5, this.isBagOpen ? 'rgba(250, 204, 21, 0.11)' : 'rgba(56, 189, 248, 0.11)');
     laneGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = laneGrad;
     ctx.fillRect(bagX - 55, 0, 110, mouthY);
@@ -481,7 +618,6 @@ export class GoldBagMode extends BaseMode {
     const closedImg = getAsset('burlap_bag_closed.png');
     const shakeOffsetX = Math.sin(now * 0.05) * 14 * this.bagShake;
 
-    // 隨 openAnim (0~1) 產生明顯的寬窄撐開／束緊拉高變形 + 切換瞬間彈力過衝
     const openT = Math.max(0, Math.min(1, this.openAnim));
     const popElasticX = this.morphPop * 0.14;
     const popElasticY = -this.morphPop * 0.10;
@@ -493,12 +629,11 @@ export class GoldBagMode extends BaseMode {
     const hasOpenFront = openFrontImg && openFrontImg.complete && openFrontImg.naturalWidth > 0;
     const hasClosed = closedImg && closedImg.complete && closedImg.naturalWidth > 0;
 
-    // 3A. 【後層】繪製麻布袋後壁與袋內深處（以及關袋過渡）
+    // 3A. 【後層】繪製麻布袋後壁與袋內深處
     ctx.save();
     ctx.translate(bagX + shakeOffsetX, bagBottomY);
     ctx.scale(scaleX, scaleY);
 
-    // 袋口光環提示 (打開＝暖金接寶光暈，關閉＝淡藍防護光暈)
     const auraGrad = ctx.createRadialGradient(0, -bagH * 0.6, 20, 0, -bagH * 0.6, bagW * 0.75);
     if (this.isBagOpen) {
       auraGrad.addColorStop(0, `rgba(250, 204, 21, ${0.22 + openT * 0.16})`);
@@ -536,14 +671,14 @@ export class GoldBagMode extends BaseMode {
     }
     ctx.restore();
 
-    // 3B. 【中間層】繪製掉落中＆正在沉入袋子裡的物品（會夾在後壁與前緣之間！）
+    // 3B. 【中間層】繪製掉落中＆正在沉入袋子裡的物品
     const itemSize = Math.max(82, Math.min(118, height * 0.18));
     for (const item of this.fallingItems) {
       if (item.bounced) continue;
       this.drawFallingItem(ctx, item, itemSize * (item.enterScale || 1));
     }
 
-    // 3C. 【前層】疊加打開麻布袋的「前緣袋唇與袋身」，完美遮住掉進袋中的物品！
+    // 3C. 【前層】疊加打開麻布袋的「前緣袋唇與袋身」
     ctx.save();
     ctx.translate(bagX + shakeOffsetX, bagBottomY);
     ctx.scale(scaleX, scaleY);
@@ -556,7 +691,6 @@ export class GoldBagMode extends BaseMode {
       ctx.restore();
     }
 
-    // 開合瞬間的袋口動態速度線 (讓開合動畫更有視覺張力)
     if (Math.abs(this.morphPop) > 0.08) {
       ctx.save();
       ctx.globalAlpha = Math.min(0.85, Math.abs(this.morphPop));
@@ -575,7 +709,7 @@ export class GoldBagMode extends BaseMode {
     }
     ctx.restore();
 
-    // 5. 繪製已彈飛的物品 (在麻布袋前方飛出)
+    // 5. 繪製已彈飛的物品
     for (const item of this.fallingItems) {
       if (!item.bounced) continue;
       this.drawFallingItem(ctx, item, itemSize);
@@ -603,7 +737,7 @@ export class GoldBagMode extends BaseMode {
       ctx.restore();
     }
 
-    // 7. 繪製麻布袋正下方「雙手開合感應條」(不畫手部圖片避免遮擋畫面)
+    // 7. 麻布袋正下方「雙手開合感應條」
     ctx.save();
     const barW = 160;
     const barH = 10;
@@ -614,7 +748,6 @@ export class GoldBagMode extends BaseMode {
     ctx.roundRect(barX, barY, barW, barH, 5);
     ctx.fill();
 
-    // 依開合程度由中心往兩側展開
     const fillW = Math.max(14, barW * openT);
     ctx.fillStyle = this.isBagOpen ? '#4ade80' : '#38bdf8';
     ctx.beginPath();
@@ -622,16 +755,10 @@ export class GoldBagMode extends BaseMode {
     ctx.fill();
     ctx.restore();
 
-    // 8. 繪製浮動得分／擋掉提示
+    // 8. 浮動得分／擋掉提示
     for (const pop of this.popups) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, pop.alpha);
-      if (pop.imageName) {
-        const popImg = getAsset(pop.imageName);
-        if (popImg.complete && popImg.naturalWidth > 0) {
-          ctx.drawImage(popImg, pop.x - 36, pop.y - 76, 72, 72);
-        }
-      }
       ctx.font = 'bold 20px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = pop.color;
@@ -641,18 +768,33 @@ export class GoldBagMode extends BaseMode {
       ctx.restore();
     }
 
-    // 9. 頂部引導與麻布袋狀態膠囊
+    // 9. HUD：頂部提示、袋口開合膠囊、玩法專屬儀表（倒數計時／關卡進度與愛心）
+    this.renderHUD(ctx, width, height, left, right, now);
+
+    // 10. 過關慶祝 / 限時結算 / 闖關結束卡片
+    if (this.variant === 'stages' && now < this.stageClearUntil) {
+      this.renderStageClearBanner(ctx, width, height);
+    } else if (this.isFinished || this.isGameOver) {
+      this.renderResultOverlay(ctx, width, height);
+    }
+
+    ctx.restore();
+  }
+
+  renderHUD(ctx, width, height, left, right, now) {
     ctx.save();
+
+    // 頂部文字引導
     ctx.textAlign = 'center';
     ctx.font = 'bold 16px sans-serif';
     ctx.fillStyle = '#ffffff';
     ctx.shadowColor = 'rgba(0,0,0,0.9)';
     ctx.shadowBlur = 6;
-    ctx.fillText(this.promptText, width / 2, 34);
+    ctx.fillText(this.promptText, width / 2, 32);
 
-    // 袋口開合狀態膠囊 (左下角清晰提示)
-    const pillX = 20;
-    const pillY = 20;
+    // 左上角：袋口開合狀態膠囊
+    const pillX = 18;
+    const pillY = 18;
     const pillW = 195;
     const pillH = 38;
     ctx.shadowBlur = 0;
@@ -673,6 +815,70 @@ export class GoldBagMode extends BaseMode {
       pillY + 24
     );
 
+    // 玩法專屬 HUD（放在左上角膠囊下方，避開右上角 Webcam 預覽窗）
+    if (this.variant === 'timed') {
+      const secInt = Math.ceil(this.remainingSec);
+      const timerY = 66;
+      const isUrgent = secInt <= 15 && secInt > 0;
+      const pulse = isUrgent ? (0.85 + Math.sin(now * 0.015) * 0.15) : 1;
+
+      ctx.save();
+      ctx.fillStyle = isUrgent ? `rgba(153, 27, 27, ${0.88 * pulse})` : 'rgba(15, 23, 42, 0.84)';
+      ctx.strokeStyle = isUrgent ? '#fbbf24' : '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(pillX, timerY, 195, 44, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillStyle = isUrgent ? '#fde047' : '#ffffff';
+      ctx.fillText(`⏱️ 剩餘 ${secInt} 秒`, pillX + 16, timerY + 28);
+
+      if (this.isFever && !this.isFinished) {
+        ctx.font = 'bold 13px sans-serif';
+        ctx.fillStyle = '#fde047';
+        ctx.fillText('🔥 FEVER 黃金狂熱！', pillX + 16, timerY + 62);
+      }
+      ctx.restore();
+    } else if (this.variant === 'stages') {
+      const boxY = 66;
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(pillX, boxY, 215, 76, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      const hearts = '❤️'.repeat(this.lives) + '🖤'.repeat(Math.max(0, this.maxLives - this.lives));
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillStyle = '#fde047';
+      ctx.fillText(`🏆 第 ${this.stage} 關   ${hearts}`, pillX + 14, boxY + 24);
+
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(
+        `進度 $${this.stageEarnings.toLocaleString()} / $${this.stageTarget.toLocaleString()}`,
+        pillX + 14,
+        boxY + 46
+      );
+
+      // 目標進度條
+      const pBarW = 185;
+      const pct = Math.min(1, this.stageEarnings / Math.max(1, this.stageTarget));
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.beginPath();
+      ctx.roundRect(pillX + 14, boxY + 56, pBarW, 8, 4);
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.roundRect(pillX + 14, boxY + 56, Math.max(6, pBarW * pct), 8, 4);
+      ctx.fill();
+      ctx.restore();
+    }
+
     // 雙手即時追蹤光點
     [left, right].forEach((h) => {
       if (h) {
@@ -689,6 +895,86 @@ export class GoldBagMode extends BaseMode {
     });
 
     ctx.restore();
+  }
+
+  renderStageClearBanner(ctx, width, height) {
+    ctx.save();
+    const cardW = Math.min(460, width - 40);
+    const cardH = 140;
+    const cx = width / 2;
+    const cy = height * 0.4;
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 20);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 30px sans-serif';
+    ctx.fillStyle = '#fde047';
+    ctx.fillText(`🎉 第 ${this.stage} 關 達標過關！`, cx, cy - 10);
+
+    ctx.font = 'bold 16px sans-serif';
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(`愛心已補滿 ❤️❤️❤️  準備迎接第 ${this.stage + 1} 關！`, cx, cy + 32);
+    ctx.restore();
+  }
+
+  renderResultOverlay(ctx, width, height) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(2, 8, 23, 0.68)';
+    ctx.fillRect(0, 0, width, height);
+
+    const cardW = Math.min(460, width - 40);
+    const cardH = 260;
+    const cx = width / 2;
+    const cy = height / 2;
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+    ctx.strokeStyle = this.isFinished ? '#facc15' : '#f87171';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 22);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    if (this.isFinished) {
+      ctx.font = 'bold 28px sans-serif';
+      ctx.fillStyle = '#fde047';
+      ctx.fillText('🎉 60秒限時挑戰完成！', cx, cy - 82);
+
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillText(`獲得稱號：${this.getTimedRankTitle()}`, cx, cy - 42);
+    } else {
+      ctx.font = 'bold 28px sans-serif';
+      ctx.fillStyle = '#f87171';
+      ctx.fillText('💔 闖關挑戰結束！', cx, cy - 82);
+
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillStyle = '#fde047';
+      ctx.fillText(`最高突破至：第 ${this.stage} 關`, cx, cy - 42);
+    }
+
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(`💰 總計財富：$${this.totalEarnings.toLocaleString()}`, cx, cy + 4);
+
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(
+      `🪙 接得寶物 ${this.caughtTreasures} 件   |   🛡️ 彈開雜物 ${this.blockedJunk} 件   |   🔥 最高連擊 x${this.bestCombo}`,
+      cx,
+      cy + 42
+    );
+
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillStyle = '#4ade80';
+    ctx.fillText('👉 點擊下方「重設計數/分數」按鈕即可立即再玩一次！', cx, cy + 92);
     ctx.restore();
   }
 
@@ -700,7 +986,6 @@ export class GoldBagMode extends BaseMode {
     ctx.globalAlpha = Math.max(0, item.alpha);
     ctx.translate(item.x, item.y);
 
-    // 柔和識別光暈：寶物微金光、雜物微暗紅灰光，一眼好辨識
     const glow = ctx.createRadialGradient(0, 0, drawSize * 0.12, 0, 0, drawSize * 0.68);
     if (!item.isJunk) {
       glow.addColorStop(0, 'rgba(250, 204, 21, 0.55)');
@@ -727,6 +1012,22 @@ export class GoldBagMode extends BaseMode {
   }
 
   getMetrics() {
+    if (this.variant === 'timed') {
+      return {
+        count: this.caughtTreasures,
+        label: '接得寶物數',
+        status: `💰 $${this.totalEarnings.toLocaleString()} | ⏱️ ${Math.ceil(this.remainingSec)}s`,
+        detail: `🛡️ 彈開 ${this.blockedJunk} | 連擊 x${this.combo}${this.isFever ? ' 🔥狂熱' : ''}`,
+      };
+    }
+    if (this.variant === 'stages') {
+      return {
+        count: this.stage,
+        label: '目前關卡',
+        status: `💰 $${this.stageEarnings.toLocaleString()} / $${this.stageTarget.toLocaleString()}`,
+        detail: `❤️x${this.lives} | 總財富 $${this.totalEarnings.toLocaleString()}`,
+      };
+    }
     return {
       count: this.caughtTreasures,
       label: '接得寶物數',

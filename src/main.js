@@ -36,11 +36,11 @@ const MODES = {
   },
   goldbag: {
     key: 'goldbag',
-    tabLabel: '🎒 麻布袋接沙金',
-    title: '麻布袋接沙金 🎒',
+    tabLabel: '🎒 麻布袋・無盡',
+    title: '麻布袋接沙金・無盡舒壓 🎒',
     subtitle: '雙手開合控制麻布袋口！張開袋口接住閃亮寶物，併攏束緊袋口把廢鐵雜物彈飛出去！',
     emptyIcon: '🎒',
-    emptyTitle: '準備開始麻布袋接沙金',
+    emptyTitle: '準備開始麻布袋接沙金（無盡模式）',
     emptyDesc: '請點擊「啟動 Webcam」允許攝影機權限，雙手張開＝打開麻布袋接寶，雙手併攏＝關起袋口彈開雜物！',
     steps: [
       {
@@ -59,7 +59,61 @@ const MODES = {
         desc: '沒有時間壓力，自由選擇要不要接，享受開袋收寶與關袋彈飛雜物的雙重快感！',
       },
     ],
-    instance: new GoldBagMode(),
+    instance: new GoldBagMode('endless'),
+  },
+  goldbagTimed: {
+    key: 'goldbagTimed',
+    tabLabel: '⏱️ 麻布袋・60秒衝刺',
+    title: '麻布袋接沙金・60秒衝刺 ⏱️',
+    subtitle: '限時 60 秒拼最高財富！維持連擊賺最高 3 倍加分，最後 15 秒進入黃金狂熱時間！',
+    emptyIcon: '⏱️',
+    emptyTitle: '準備挑戰 60 秒限時衝刺',
+    emptyDesc: '在 60 秒內靈活開合麻布袋，接住所有珍稀寶物並彈飛雜物，時間到即揭曉你的淘金稱號！',
+    steps: [
+      {
+        label: 'STEP 1. 連擊加倍',
+        title: '維持連擊最高 3 倍分',
+        desc: '連續接住寶物或成功彈開雜物可累積連擊，達到 3/6/10 連擊分別獲得 1.5x / 2x / 3x 加成！',
+      },
+      {
+        label: 'STEP 2. 黃金狂熱',
+        title: '最後 15 秒寶物大爆發',
+        desc: '倒數最後 15 秒進入 Fever Time，節奏加快、狗頭金與紅寶石機率大幅上升！',
+      },
+      {
+        label: 'STEP 3. 勝利結算',
+        title: '鼓掌揭曉淘金王稱號',
+        desc: '60 秒結束時響起勝利鼓掌並顯示完整成績單，隨時可按「重設計數/分數」刷新紀錄！',
+      },
+    ],
+    instance: new GoldBagMode('timed'),
+  },
+  goldbagStages: {
+    key: 'goldbagStages',
+    tabLabel: '🏆 麻布袋・關卡漸進',
+    title: '麻布袋接沙金・關卡漸進 🏆',
+    subtitle: '從第 1 關一路往上闖關！達成每關目標金額即可過關升級，小心別讓雜物扣光 3 顆愛心！',
+    emptyIcon: '🏆',
+    emptyTitle: '準備展開麻布袋闖關挑戰',
+    emptyDesc: '每關皆有目標金額與 3 顆愛心，過關後掉落速度會逐步加快，還會出現一真一假連續掉落！',
+    steps: [
+      {
+        label: 'STEP 1. 達成目標',
+        title: '裝滿目標金額即過關',
+        desc: '每關左上角會顯示過關進度條，接滿目標財富即可響起勝利鼓掌、補滿愛心進入下一關！',
+      },
+      {
+        label: 'STEP 2. 守護愛心',
+        title: '關袋擋雜物不扣血',
+        desc: '每關擁有 3 顆愛心（❤️❤️❤️），不小心讓破鞋或廢鐵掉進袋子會扣 1 顆心，務必併攏雙手彈開！',
+      },
+      {
+        label: 'STEP 3. 難度升級',
+        title: '挑戰一真一假雙連落',
+        desc: '第 2 關起掉落速度漸增，還會出現寶物與雜物接連落下的雙連考驗，考驗你的黃金反應！',
+      },
+    ],
+    instance: new GoldBagMode('stages'),
   },
 };
 

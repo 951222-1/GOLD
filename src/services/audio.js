@@ -92,9 +92,10 @@ class SoundEffects {
     this.loading = true;
     this.audioElements = {};
     const soundList = [
-      { key: 'water_slosh', file: 'water_slosh.mp3' }, // 清脆溪水拍打 ASMR 聲
-      { key: 'coin_clink', file: 'coin_clink.mp3' },   // 金幣清脆碰撞音效
-      { key: 'junk', file: 'junk.mp3' }                // 廢鐵卡通音效
+      { key: 'water_slosh', file: 'water_slosh.mp3' },           // 清脆溪水拍打 ASMR 聲
+      { key: 'coin_clink', file: 'coin_clink.mp3' },             // 金幣清脆碰撞音效
+      { key: 'junk', file: 'junk.mp3' },                         // 廢鐵卡通音效
+      { key: 'victory_applause', file: 'victory_applause.mp3' }, // 勝利鼓掌音效
     ];
 
     for (const item of soundList) {
@@ -582,6 +583,30 @@ class SoundEffects {
         this.playTone(freq, 'triangle', 0.22, 0.18);
       }, index * 70);
     });
+  }
+
+  // 過關 / 限時結算 勝利鼓掌音效 (優先播放真實 勝利鼓掌.mp3)
+  playVictoryApplause() {
+    if (!this.enabled) return;
+
+    if (this.playBuffer('victory_applause', {
+      volume: 0.78,
+      maxDuration: 5.5,
+    })) {
+      return;
+    }
+
+    const el = this.audioElements?.['victory_applause'];
+    if (el) {
+      try {
+        const clone = el.cloneNode();
+        clone.volume = 0.85;
+        clone.play().catch(() => {});
+        return;
+      } catch {}
+    }
+
+    this.playFanfare();
   }
 
   // 淘出廢鐵/破爛逗趣音效 (優先播放真實 廢鐵卡通音效.mp3)
