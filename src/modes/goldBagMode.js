@@ -647,8 +647,23 @@ export class GoldBagMode extends BaseMode {
       ctx.fillRect(0, 0, width, height);
     }
 
-    // 輕微柔暗遮罩 (Fever Time 加上暖金氛圍光暈)
-    ctx.fillStyle = this.isFever && !this.isFinished ? 'rgba(120, 53, 15, 0.22)' : 'rgba(7, 17, 31, 0.14)';
+    // 壓淡背景河床（暖土黃深褐柔化遮罩 + 四周暗角），讓前景寶物、麻布袋與雙手提示清晰跳出
+    ctx.fillStyle = this.isFever && !this.isFinished
+      ? 'rgba(72, 42, 12, 0.42)'
+      : 'rgba(42, 30, 16, 0.42)';
+    ctx.fillRect(0, 0, width, height);
+
+    const vignette = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.52,
+      Math.min(width, height) * 0.22,
+      width * 0.5,
+      height * 0.52,
+      Math.max(width, height) * 0.72
+    );
+    vignette.addColorStop(0, 'rgba(18, 12, 6, 0)');
+    vignette.addColorStop(1, 'rgba(16, 10, 5, 0.38)');
+    ctx.fillStyle = vignette;
     ctx.fillRect(0, 0, width, height);
 
     // 2. 繪製落點輔助微光線
@@ -786,22 +801,41 @@ export class GoldBagMode extends BaseMode {
       ctx.restore();
     }
 
-    // 7. 麻布袋正下方「雙手開合感應條」
+    // 7. 麻布袋正下方「雙手開合感應條」(含清晰標籤與開合分界刻度)
     ctx.save();
-    const barW = 160;
-    const barH = 10;
+    const barW = 220;
+    const barH = 14;
     const barX = bagX - barW / 2;
-    const barY = Math.min(height - 18, bagBottomY + 12);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
-    ctx.beginPath();
-    ctx.roundRect(barX, barY, barW, barH, 5);
-    ctx.fill();
+    const barY = Math.min(height - 24, bagBottomY + 12);
 
-    const fillW = Math.max(14, barW * openT);
+    // 深棕高對比外框底槽
+    ctx.fillStyle = 'rgba(20, 12, 6, 0.86)';
+    ctx.strokeStyle = 'rgba(217, 164, 65, 0.65)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, barH, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // 依開合程度由中心往兩側展開
+    const fillW = Math.max(18, barW * openT);
     ctx.fillStyle = this.isBagOpen ? '#4ade80' : '#38bdf8';
     ctx.beginPath();
-    ctx.roundRect(bagX - fillW / 2, barY, fillW, barH, 5);
+    ctx.roundRect(bagX - fillW / 2, barY + 2, fillW, barH - 4, 5);
     ctx.fill();
+
+    // 兩側文字標示 (併攏 / 張開)
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0,0,0,0.95)';
+    ctx.shadowBlur = 4;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = !this.isBagOpen ? '#7dd3fc' : '#d6c3a5';
+    ctx.fillText('併攏(關)', barX - 8, barY + barH / 2);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = this.isBagOpen ? '#86efac' : '#d6c3a5';
+    ctx.fillText('張開(開)', barX + barW + 8, barY + barH / 2);
     ctx.restore();
 
     // 8. 浮動得分／擋掉提示
@@ -833,13 +867,25 @@ export class GoldBagMode extends BaseMode {
   renderHUD(ctx, width, height, left, right, now) {
     ctx.save();
 
-    // 頂部文字引導
+    // 頂部文字引導 (加上深棕半透明底條，確保文字清晰易讀)
+    ctx.font = 'bold 15px sans-serif';
+    const maxPromptW = Math.max(220, width - 440);
+    const promptW = Math.min(width - 32, Math.min(maxPromptW, ctx.measureText(this.promptText).width + 32));
+    ctx.fillStyle = 'rgba(20, 12, 6, 0.72)';
+    ctx.strokeStyle = 'rgba(217, 164, 65, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(width / 2 - promptW / 2, 12, promptW, 34, 17);
+    ctx.fill();
+    ctx.stroke();
+
     ctx.textAlign = 'center';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillStyle = '#ffffff';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fef3c7';
     ctx.shadowColor = 'rgba(0,0,0,0.9)';
-    ctx.shadowBlur = 6;
-    ctx.fillText(this.promptText, width / 2, 32);
+    ctx.shadowBlur = 4;
+    ctx.fillText(this.promptText, width / 2, 29);
+    ctx.textBaseline = 'alphabetic';
 
     // 左上角：袋口開合狀態膠囊
     const pillX = 18;
@@ -933,19 +979,124 @@ export class GoldBagMode extends BaseMode {
       ctx.restore();
     }
 
-    // 雙手即時追蹤光點
-    [left, right].forEach((h) => {
-      if (h) {
-        ctx.beginPath();
-        ctx.arc(h.x, h.y, 6, 0, Math.PI * 2);
-        ctx.fillStyle = this.isBagOpen ? 'rgba(74, 222, 128, 0.85)' : 'rgba(56, 189, 248, 0.85)';
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(h.x, h.y, 14, 0, Math.PI * 2);
-        ctx.strokeStyle = this.isBagOpen ? 'rgba(134, 239, 172, 0.9)' : 'rgba(125, 211, 252, 0.9)';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
+    // 雙手即時高對比手掌圖示與開合動作提示連線
+    const themeColor = this.isBagOpen ? '#4ade80' : '#38bdf8';
+    const themeGlow = this.isBagOpen ? 'rgba(74, 222, 128, 0.35)' : 'rgba(56, 189, 248, 0.38)';
+    const pulseWave = (Math.sin(now * 0.008) + 1) * 0.5;
+
+    // 若雙手皆偵測到：在兩手之間畫出開合連線與動作方向標籤
+    if (left && right) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([8, 6]);
+      ctx.moveTo(left.x, left.y);
+      ctx.lineTo(right.x, right.y);
+      ctx.strokeStyle = themeColor;
+      ctx.lineWidth = 3;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = 6;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 連線中點動作方向小膠囊
+      const midX = (left.x + right.x) / 2;
+      const midY = (left.y + right.y) / 2;
+      const actionLabel = this.isBagOpen ? '◄ 張開・接寶 ►' : '► 併攏・彈開 ◄';
+      ctx.font = 'bold 13px sans-serif';
+      const labelW = Math.max(122, ctx.measureText(actionLabel).width + 22);
+      ctx.fillStyle = 'rgba(18, 12, 6, 0.88)';
+      ctx.strokeStyle = themeColor;
+      ctx.lineWidth = 2;
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.roundRect(midX - labelW / 2, midY - 14, labelW, 28, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(actionLabel, midX, midY);
+      ctx.restore();
+    } else if (!this.isFinished && !this.isAllClear && !this.isGameOver && now >= this.stageClearUntil) {
+      // 未偵測到雙手時，給一個溫和顯眼的雙手動作引導提示框
+      ctx.save();
+      const guideY = height * 0.36;
+      const guideW = Math.min(390, width - 48);
+      const guideAlpha = 0.78 + pulseWave * 0.18;
+      ctx.globalAlpha = guideAlpha;
+      ctx.fillStyle = 'rgba(20, 12, 6, 0.84)';
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(width / 2 - guideW / 2, guideY - 24, guideW, 48, 24);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText('✋ 請舉起雙手：張開＝開袋接寶 ｜ 併攏＝關袋彈開 🤚', width / 2, guideY);
+      ctx.restore();
+    }
+
+    // 繪製左右手高對比發光手掌徽章 (清楚顯眼、不被背景河床吃掉)
+    [
+      { hand: left, isLeft: true },
+      { hand: right, isLeft: false },
+    ].forEach(({ hand, isLeft }) => {
+      if (!hand) return;
+      ctx.save();
+      ctx.translate(hand.x, hand.y);
+
+      // 外圈柔和呼吸光環
+      const haloR = 30 + pulseWave * 5;
+      ctx.beginPath();
+      ctx.arc(0, 0, haloR, 0, Math.PI * 2);
+      ctx.fillStyle = themeGlow;
+      ctx.fill();
+
+      // 高對比深褐實心底圓 + 粗亮色外框
+      ctx.beginPath();
+      ctx.arc(0, 0, 23, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(20, 12, 6, 0.88)';
+      ctx.fill();
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = themeColor;
+      ctx.stroke();
+
+      // 內圈細白高光增加銳利度
+      ctx.beginPath();
+      ctx.arc(0, 0, 19.5, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // 清晰大尺寸手掌圖示 (左右手鏡像對稱)
+      ctx.save();
+      if (!isLeft) ctx.scale(-1, 1);
+      ctx.font = '24px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('✋', 0, 1);
+      ctx.restore();
+
+      // 動作方向小箭頭 (張開向外 / 併攏向內)
+      const arrowDir = (isLeft ? -1 : 1) * (this.isBagOpen ? 1 : -1);
+      const arrowOffset = (isLeft ? -1 : 1) * 34;
+      ctx.fillStyle = themeColor;
+      ctx.strokeStyle = '#140c06';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(arrowOffset + arrowDir * 8, 0);
+      ctx.lineTo(arrowOffset - arrowDir * 4, -6);
+      ctx.lineTo(arrowOffset - arrowDir * 4, 6);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fill();
+
+      ctx.restore();
     });
 
     ctx.restore();

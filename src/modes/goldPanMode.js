@@ -490,6 +490,23 @@ export class GoldPanMode extends BaseMode {
       ctx.fillRect(0, 0, width, height);
     }
 
+    // 柔和壓淡背景河床（暖土黃深褐遮罩 + 淡暗角），讓前景金盤、寶物與雙手圖示更清晰醒目
+    ctx.fillStyle = 'rgba(40, 28, 14, 0.30)';
+    ctx.fillRect(0, 0, width, height);
+
+    const panVignette = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.55,
+      Math.min(width, height) * 0.25,
+      width * 0.5,
+      height * 0.55,
+      Math.max(width, height) * 0.72
+    );
+    panVignette.addColorStop(0, 'rgba(18, 12, 6, 0)');
+    panVignette.addColorStop(1, 'rgba(16, 10, 5, 0.32)');
+    ctx.fillStyle = panVignette;
+    ctx.fillRect(0, 0, width, height);
+
     // 溪流水光波光粼粼特效
     const now = performance.now();
     ctx.save();
@@ -755,28 +772,68 @@ export class GoldPanMode extends BaseMode {
       ctx.restore();
     }
 
-    // 9. 頂部引導指示牌
+    // 9. 頂部引導指示牌 (加上深棕半透明底框，清楚易讀)
     ctx.save();
-    ctx.textAlign = 'center';
     ctx.font = 'bold 16px sans-serif';
-    ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = 'rgba(0,0,0,0.9)';
-    ctx.shadowBlur = 6;
-    ctx.fillText(this.promptText, width / 2, 38);
+    const promptW = Math.min(width - 36, Math.max(240, ctx.measureText(this.promptText).width + 36));
+    ctx.fillStyle = 'rgba(20, 12, 6, 0.74)';
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(width / 2 - promptW / 2, 16, promptW, 38, 19);
+    ctx.fill();
+    ctx.stroke();
 
-    // 雙手位置即時追蹤小光圈 (輔助引導)
-    [h1, h2].forEach((h) => {
-      if (h) {
-        ctx.beginPath();
-        ctx.arc(h.x, h.y, 6, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(250, 204, 21, 0.7)';
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(h.x, h.y, 14, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(253, 224, 71, 0.8)';
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-      }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fef3c7';
+    ctx.shadowColor = 'rgba(0,0,0,0.9)';
+    ctx.shadowBlur = 4;
+    ctx.fillText(this.promptText, width / 2, 35);
+
+    // 雙手位置高對比手掌圖示徽章 (清楚醒目、不被河床背景吃掉)
+    const pulse = (Math.sin(now * 0.008) + 1) * 0.5;
+    [
+      { hand: h1, isLeft: true },
+      { hand: h2, isLeft: false },
+    ].forEach(({ hand, isLeft }) => {
+      if (!hand) return;
+      ctx.save();
+      ctx.translate(hand.x, hand.y);
+      ctx.shadowBlur = 0;
+
+      // 外圈柔和金光
+      ctx.beginPath();
+      ctx.arc(0, 0, 25 + pulse * 4, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.32)';
+      ctx.fill();
+
+      // 深棕底圓 + 亮金粗框
+      ctx.beginPath();
+      ctx.arc(0, 0, 19, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(20, 12, 6, 0.85)';
+      ctx.fill();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // 內圈微白光線
+      ctx.beginPath();
+      ctx.arc(0, 0, 16, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // 手掌圖示
+      ctx.save();
+      if (!isLeft) ctx.scale(-1, 1);
+      ctx.font = '20px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('✋', 0, 1);
+      ctx.restore();
+
+      ctx.restore();
     });
 
     ctx.restore();
